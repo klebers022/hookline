@@ -94,9 +94,9 @@ jobs:
       - run: node scripts/smoke.mjs --k8s
       # The smoke test's traffic shows up as metrics, traces and logs.
       - run: node scripts/k8s.mjs obs-check
-      # The chaos test, shortened: 1,000 events while the worker, the relay,
-      # RabbitMQ, an API pod and Postgres are killed, and the proof that
-      # every event was accepted once and every delivery ended.
+      # The chaos test, shortened: 1,000 events while the worker, RabbitMQ,
+      # an API pod and Postgres are killed, and the proof that every event
+      # was accepted once and every delivery ended.
       - run: node scripts/k8s.mjs up chaos
       - run: node scripts/chaos.mjs --events 1000 --rate 20
       # The backup of what the chaos test left: a copy restored into a

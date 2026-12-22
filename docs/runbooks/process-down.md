@@ -1,16 +1,15 @@
 # Processo fora do ar
 
-**Alerta:** `HooklineProcessDown` (crítico). O Prometheus não consegue ler as métricas de um processo do Hookline (API, relay ou carteiro) há 1 minuto.
+**Alerta:** `HooklineProcessDown` (crítico). O Prometheus não consegue ler as métricas de um processo do Hookline (API ou carteiro) há 1 minuto.
 
 ## O que significa
 
-O processo caiu, está travado ou não é alcançável pela rede. Com uma réplica só (relay e carteiro), a parte dele no caminho parou:
+O processo caiu, está travado ou não é alcançável pela rede. Com uma réplica só (o carteiro), a parte dele no caminho parou:
 
 | Processo         | Efeito                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | API (2 réplicas) | a outra réplica atende; com as duas fora, o cliente recebe erro e precisa reenviar                            |
-| relay            | nenhuma entrega sai; os eventos continuam sendo aceitos ([Outbox parada](outbox-stuck.md) dispara em seguida) |
-| carteiro         | as mensagens se acumulam em `deliveries.ready`; nada se perde                                                 |
+| carteiro         | nenhuma entrega sai; os eventos continuam sendo aceitos ([Outbox parada](outbox-stuck.md) dispara em seguida) |
 
 ## Diagnóstico
 
@@ -33,12 +32,12 @@ kubectl -n hookline logs <pod> --previous
 - **Na maioria dos casos o Kubernetes já está reiniciando o processo.** Confirme que ele voltou.
 - **Cai ao iniciar depois de uma versão nova:** [Voltar uma versão](rollback.md).
 - **`OOMKilled` repetido:** veja o painel "Memória (RSS)" para saber se é vazamento (sobe sem parar) ou carga. Aumentar o limite é um paliativo, e a mudança entra por PR.
-- **Travado sem reiniciar:** reinicie à mão. É seguro para qualquer um dos três:
+- **Travado sem reiniciar:** reinicie à mão. É seguro para os dois:
 
   ```sh
-  kubectl -n hookline rollout restart deploy/<api|relay|deliver>
+  kubectl -n hookline rollout restart deploy/<api|deliver>
   ```
 
 ## Confirmação
 
-`kubectl -n hookline get pods` mostra todos `1/1 Running`, e o painel "No ar" volta a 1 para cada processo. Se o relay ou o carteiro ficaram fora por um tempo, espere um pico de entregas.
+`kubectl -n hookline get pods` mostra todos `1/1 Running`, e o painel "No ar" volta a 1 para cada processo. Se o carteiro ficou fora por um tempo, espere um pico de entregas.

@@ -8,7 +8,7 @@
 groups:
   - name: hookline
     rules:
-      # The relay publishes pending outbox rows every few hundred
+      # The relay, inside the delivery worker, publishes pending outbox rows every few hundred
       # milliseconds. A row waiting a minute means it stopped or cannot
       # reach RabbitMQ, and no new delivery leaves.
       - alert: HooklineOutboxStuck
@@ -21,7 +21,7 @@ groups:
           summary: The outbox has not been published for over a minute
           description: >-
             The oldest pending outbox row is {{ $value | humanizeDuration }}
-            old. Check that the relay is running and can reach RabbitMQ.
+            old. Check that the delivery worker is running and can reach RabbitMQ.
 
       # A delivery reaches the DLQ only after its last attempt failed, or
       # its endpoint answered 410. Each one is worth a look.

@@ -41,8 +41,7 @@ ENV HOST=0.0.0.0 PORT=3000 MIGRATIONS_DIR=/app/migrations
 EXPOSE 3000
 CMD ["node", "--enable-source-maps", "--import", "@hookline/shared/tracing", "dist/server.js"]
 
-# Runs the delivery worker by default; the relay is the same image with
-# dist/main-relay.js in place of dist/main-deliver.js.
+# The delivery worker, which also publishes the outbox (the relay).
 FROM runtime AS worker
 COPY --from=build /out/worker ./
 CMD ["node", "--enable-source-maps", "--import", "@hookline/shared/tracing", "dist/main-deliver.js"]

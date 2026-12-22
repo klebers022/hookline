@@ -5,7 +5,7 @@ import { collectDefaultMetrics, Registry } from 'prom-client';
 export { Counter, Gauge, Histogram, Registry } from 'prom-client';
 
 // Every metric from a process carries its name, so dashboards can tell the
-// API, the relay and the delivery worker apart.
+// API and the delivery worker apart.
 export function createRegistry(service: string): Registry {
   const registry = new Registry();
   registry.setDefaultLabels({ service });

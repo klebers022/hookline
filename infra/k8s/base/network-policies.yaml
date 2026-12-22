@@ -66,12 +66,11 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values:
-                  [api, relay, deliver, migrate, retention, backup, restore]
+                values: [api, deliver, migrate, retention, backup, restore]
       ports:
         - port: 5432
 ---
-# Only the sorting room and the postman use the conveyor belt.
+# Only the postman, who also sorts, uses the conveyor belt.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -87,7 +86,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [relay, deliver]
+                values: [deliver]
       ports:
         - port: 5672
 ---
@@ -101,7 +100,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [api, relay, deliver, rabbitmq]
+        values: [api, deliver, rabbitmq]
   policyTypes: [Ingress]
   ingress:
     - from:

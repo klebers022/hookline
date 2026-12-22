@@ -15,8 +15,7 @@ flowchart LR
     browser([Navegador]) --> web[Painel React<br/>nginx]
     web -- "/v1" --> api[API<br/>Fastify]
     api -- "evento + entregas + outbox<br/>numa transação" --> pg[(PostgreSQL)]
-    relay[Relay] -- "lê a outbox<br/>SKIP LOCKED" --> pg
-    relay -- "publica com confirm" --> mq{{RabbitMQ}}
+    deliver -- "publica a outbox<br/>com confirm" --> mq{{RabbitMQ}}
     mq -- deliveries.ready --> deliver[Carteiro<br/>deliver]
     deliver -- "POST assinado" --> dest([URL do cliente])
     deliver -- "tentativa + próxima<br/>numa transação" --> pg
@@ -24,15 +23,14 @@ flowchart LR
     mq -. "deliveries.dlq" .-> dlq[(DLQ)]
 ```
 
-| Processo                                 | Na analogia dos Correios | O que faz                                                                                        |
-| ---------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------ |
-| API (`apps/api`)                         | balcão                   | autentica pela API key, valida, grava e responde `202`. Nunca chama um destino.                  |
-| PostgreSQL                               | livro de registros       | a fonte da verdade: eventos, entregas, tentativas e a outbox.                                    |
-| Relay (`apps/worker`, `main-relay`)      | triagem                  | publica as linhas pendentes da outbox no RabbitMQ e as marca como publicadas.                    |
-| RabbitMQ                                 | esteira                  | a fila de entregas prontas, as filas de espera entre tentativas e a DLQ.                         |
-| Carteiro (`apps/worker`, `main-deliver`) | carteiro                 | faz o POST assinado, registra o resultado e agenda a próxima tentativa.                          |
-| Painel (`apps/web`)                      | guichê                   | eventos, tentativas, falhas, reenvio e cadastro de endpoints, pelo navegador.                    |
-| Casa de teste (`apps/test-receiver`)     | casa de teste            | um destino que falha, demora ou conta o que recebeu, sob comando; só para testes e demonstração. |
+| Processo                                 | Na analogia dos Correios | O que faz                                                                                                       |
+| ---------------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| API (`apps/api`)                         | balcão                   | autentica pela API key, valida, grava e responde `202`. Nunca chama um destino.                                 |
+| PostgreSQL                               | livro de registros       | a fonte da verdade: eventos, entregas, tentativas e a outbox.                                                   |
+| RabbitMQ                                 | esteira                  | a fila de entregas prontas, as filas de espera entre tentativas e a DLQ.                                        |
+| Carteiro (`apps/worker`, `main-deliver`) | carteiro e triagem       | publica a outbox no RabbitMQ (o relay), faz o POST assinado, registra o resultado e agenda a próxima tentativa. |
+| Painel (`apps/web`)                      | guichê                   | eventos, tentativas, falhas, reenvio e cadastro de endpoints, pelo navegador.                                   |
+| Casa de teste (`apps/test-receiver`)     | casa de teste            | um destino que falha, demora ou conta o que recebeu, sob comando; só para testes e demonstração.                |
 
 ## O caminho de um evento
 
@@ -42,7 +40,7 @@ sequenceDiagram
     participant C as Cliente
     participant A as API
     participant P as Postgres
-    participant R as Relay
+    participant R as Relay (no carteiro)
     participant Q as RabbitMQ
     participant D as Carteiro
     participant U as Destino
@@ -70,7 +68,7 @@ sequenceDiagram
 **Por que nada se perde nesse caminho:**
 
 1. **A API grava tudo numa transação** (outbox transacional, ADR 0003). Quando o cliente recebe `202`, o evento, as entregas e as linhas da outbox existem juntos. Se a API cair antes do `COMMIT`, o cliente não recebe `202` e reenvia. Com a mesma `Idempotency-Key`, o reenvio não duplica o evento.
-2. **O relay só marca uma linha como publicada depois do confirm do RabbitMQ.** Se cair entre os dois passos, ele publica de novo, e o carteiro deduplica.
+2. **O relay, que roda dentro do carteiro (ADR 0016), só marca uma linha como publicada depois do confirm do RabbitMQ.** Se cair entre os dois passos, ele publica de novo, e o carteiro deduplica.
 3. **A mensagem diz qual tentativa é.** O carteiro descarta a mensagem cuja tentativa já está registrada. Por isso uma mensagem repetida, de um relay que republicou ou de um carteiro que caiu antes do `ack`, não gera uma tentativa a mais (ADR 0004).
 4. **A próxima tentativa é agendada na mesma transação que registra a atual,** pela outbox, não publicando direto. Ou as duas coisas acontecem, ou nenhuma.
 5. **O `ack` vem depois do `COMMIT`.** Um carteiro que cai no meio deixa a mensagem voltar para a fila.
@@ -111,9 +109,7 @@ flowchart TB
         subgraph ns["namespace hookline: Pod Security restricted, NetworkPolicies"]
             web[web] --> api["api ×2"]
             api --> pg[("postgres-0<br/>StatefulSet + PVC")]
-            relay[relay] --> pg
-            relay --> mq[("rabbitmq-0<br/>StatefulSet + PVC")]
-            deliver[deliver] --> mq
+            deliver[deliver] --> mq[("rabbitmq-0<br/>StatefulSet + PVC")]
             deliver --> pg
             backup[[CronJob backup]] --> pg
             backup --> store[("backup-store<br/>S3")]
@@ -132,7 +128,7 @@ flowchart TB
   - Postgres e RabbitMQ em StatefulSets próprios.
   - Sondas de partida, prontidão e vida, e limites de memória, em todos os pods.
   - Padrão `restricted`: sem root, sistema de arquivos só de leitura, sem capabilities.
-  - NetworkPolicies negam a entrada por padrão: só os processos do Hookline alcançam o Postgres, e só o relay e o carteiro alcançam o RabbitMQ.
+  - NetworkPolicies negam a entrada por padrão: só os processos do Hookline alcançam o Postgres, e só o carteiro alcança o RabbitMQ.
 - **GitOps** (ADR 0013): o Argo CD aplica o que está na `main`, com as imagens fixadas por SHA. Voltar uma versão é um `git revert`.
 - **Backup** (ADR 0014): `pg_dump` diário para um armazenamento S3, com a restauração testada no CI.
 - **Sem produção pública** (ADR 0015): tudo isso roda no k3d, o mesmo k3s da VPS que não saiu.
@@ -157,7 +153,7 @@ Detalhes na ADR 0010.
 
 | Afirmação                                         | Prova                                                                                                                                                               |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nada aceito se perde sob falhas                   | [teste de caos](chaos.md): 10 mil eventos com o carteiro, a triagem, o RabbitMQ, uma API e o Postgres derrubados; uma versão curta roda em cada PR                  |
+| Nada aceito se perde sob falhas                   | [teste de caos](chaos.md): 10 mil eventos com o carteiro, o RabbitMQ, uma API e o Postgres derrubados; uma versão curta roda em cada PR                             |
 | A entrega começa em até 5 s                       | [capacidade](capacity.md): 100% das primeiras tentativas dentro do SLO a 200 e a 300 eventos/s, por 10 minutos                                                      |
 | As regras de entrega funcionam                    | testes de integração com Postgres e RabbitMQ reais (Testcontainers): duplicatas, queda do relay, carteiro morto antes do `ack`, SSRF, disjuntor, rotação de segredo |
 | O backup restaura                                 | `pnpm k8s:restore-test` no CI, e um ensaio que apagou os eventos e os restaurou                                                                                     |

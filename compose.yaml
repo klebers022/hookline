@@ -114,22 +114,7 @@ services:
       timeout: 5s
       retries: 10
 
-  relay:
-    <<: *worker-image
-    profiles: [app]
-    command:
-      - node
-      - --enable-source-maps
-      - --import
-      - '@hookline/shared/tracing'
-      - dist/main-relay.js
-    environment:
-      <<: *app-env
-      OTEL_SERVICE_NAME: hookline-relay
-    depends_on: *after-migrate
-    stop_grace_period: 35s
-    healthcheck: *ops-healthcheck
-
+  # Takes deliveries off the queue, and publishes the outbox to it.
   deliver:
     <<: *worker-image
     profiles: [app]

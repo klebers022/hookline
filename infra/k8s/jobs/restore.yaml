@@ -1,7 +1,7 @@
 # Restores a backup over the live database (pnpm k8s:restore). Everything
 # written after that backup is lost: see docs/runbooks/restore.md before
-# running it. The script stops the API, the relay and the delivery worker
-# first and starts them again afterwards.
+# running it. The script stops the API and the delivery worker first and
+# starts them again afterwards.
 #
 # BACKUP names the copy to restore; empty means the latest. Not part of the
 # Kustomize base: the script applies it on demand.

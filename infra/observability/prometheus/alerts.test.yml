@@ -9,7 +9,7 @@ tests:
   - name: the outbox alert waits two minutes past a minute-old row
     interval: 1m
     input_series:
-      - series: hookline_outbox_oldest_pending_age_seconds{service="relay"}
+      - series: hookline_outbox_oldest_pending_age_seconds{service="deliver"}
         values: 0 30 61 121 181 241
     alert_rule_test:
       - eval_time: 3m
@@ -23,12 +23,12 @@ tests:
             exp_annotations:
               runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/outbox-stuck.md
               summary: The outbox has not been published for over a minute
-              description: The oldest pending outbox row is 3m 1s old. Check that the relay is running and can reach RabbitMQ.
+              description: The oldest pending outbox row is 3m 1s old. Check that the delivery worker is running and can reach RabbitMQ.
 
   - name: a delivery reaching the DLQ fires at once
     interval: 1m
     input_series:
-      - series: hookline_outbox_published_total{kind="dead",service="relay"}
+      - series: hookline_outbox_published_total{kind="dead",service="deliver"}
         values: 0 0 1 1
     alert_rule_test:
       - eval_time: 1m

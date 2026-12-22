@@ -1,6 +1,6 @@
 # ADR 0003: Outbox transacional
 
-**Status:** aceita
+**Status:** aceita. A [ADR 0016](0016-relay-dentro-do-carteiro.md) mudou onde o relay roda: dentro do carteiro, não mais num processo separado.
 
 ## Contexto
 

@@ -17,7 +17,7 @@ scrape_configs:
           names: [hookline]
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
-        regex: api|relay|deliver
+        regex: api|deliver
         action: keep
       - source_labels: [__meta_kubernetes_pod_container_port_name]
         regex: metrics

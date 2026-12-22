@@ -1,5 +1,5 @@
 // The chaos test: publishes EVENTS events into the cluster while it kills,
-// one after the other, the delivery worker, the relay, RabbitMQ, an API pod
+// one after the other, the delivery worker (twice), RabbitMQ, an API pod
 // and Postgres, with one destination failing at random, one away for a
 // while and one that never answers. Then it proves that every event was
 // accepted exactly once and that every delivery ended, delivered or dead.
@@ -65,8 +65,8 @@ const FAULTS = [
   },
   {
     at: at(0.25),
-    what: 'Killed the relay (SIGKILL)',
-    run: () => killPods('relay'),
+    what: 'Killed the delivery worker again (SIGKILL)',
+    run: () => killPods('deliver'),
   },
   {
     at: at(0.4),

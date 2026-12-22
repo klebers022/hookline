@@ -12,7 +12,6 @@ resources:
   - rabbitmq.yaml
   - migrate.yaml
   - api.yaml
-  - relay.yaml
   - deliver.yaml
   - web.yaml
   - retention.yaml

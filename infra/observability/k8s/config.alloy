@@ -17,7 +17,7 @@ discovery.relabel "hookline" {
 
   rule {
     source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_container_port_name"]
-    regex         = "(api|relay|deliver);metrics|test-receiver;http|(migrate|retention);"
+    regex         = "(api|deliver);metrics|test-receiver;http|(migrate|retention);"
     action        = "keep"
   }
   rule {

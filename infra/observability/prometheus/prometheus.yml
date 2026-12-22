@@ -11,7 +11,7 @@ scrape_configs:
   # is never published outside the compose network.
   - job_name: hookline
     static_configs:
-      - targets: ['api:9464', 'relay:9464', 'deliver:9464']
+      - targets: ['api:9464', 'deliver:9464']
 
   # The rabbitmq_prometheus plugin, enabled in the official image. The
   # per-object endpoint has one series per queue, so the dashboard can show

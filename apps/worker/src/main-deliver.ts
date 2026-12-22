@@ -10,6 +10,7 @@ import {
 } from '@hookline/shared';
 import { pino } from 'pino';
 import { startDeliveryWorker } from './deliver.js';
+import { startRelay } from './relay.js';
 
 const logger = pino({ name: 'delivery-worker' });
 
@@ -26,6 +27,10 @@ const pool = createPool(requireEnv('DATABASE_URL'), (error) =>
 );
 const broker = connectBroker(requireEnv('RABBITMQ_URL'));
 const registry = createRegistry('deliver');
+
+// The relay publishes the outbox to RabbitMQ from this same process
+// (ADR 16). Several can run at once: they never take the same rows.
+const relay = startRelay({ pool, broker, logger, registry });
 
 const worker = startDeliveryWorker({
   pool,
@@ -57,8 +62,12 @@ const ops = await startOpsServer({
 });
 logger.info('Delivery worker started');
 
+// The worker stops first: the retries its last deliveries schedule are
+// outbox rows, which a relay still running can publish. A row left behind
+// waits for the next relay, so none is lost.
 onShutdown(logger, async () => {
   await worker.stop();
+  await relay.stop();
   await broker.close();
   await pool.end();
   await ops.close();
