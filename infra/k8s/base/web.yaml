@@ -19,7 +19,8 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: '2'
 spec:
-  replicas: 1
+  # Two, because every request goes through it, the API's included.
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: web
@@ -29,6 +30,18 @@ spec:
         app.kubernetes.io/name: web
     spec:
       automountServiceAccountToken: false
+      # One pod per node, so losing a node leaves the other. Nodes that are
+      # drained or gone do not count, so the last node standing takes both.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: web
+          # During a rollout, the pods being replaced do not count.
+          matchLabelKeys: [pod-template-hash]
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
@@ -53,6 +66,10 @@ spec:
           livenessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10
+          # As in the API: keeps serving until Traefik stops sending.
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
           resources:
             requests: { cpu: 20m, memory: 32Mi }
             limits: { memory: 128Mi }
@@ -67,6 +84,17 @@ spec:
           emptyDir: {}
         - name: nginx-conf
           emptyDir: {}
+---
+# A voluntary disruption, such as draining a node, never takes both pods.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
 ---
 # Every host reaches the dashboard, and through it the API's /v1: in the
 # browser that is http://hookline.localhost:8088.

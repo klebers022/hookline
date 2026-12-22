@@ -5,8 +5,9 @@ apiVersion: k3d.io/v1alpha5
 kind: Simple
 metadata:
   name: hookline
+# Three nodes, so the replicas of each process run on different ones (ADR 17).
 servers: 1
-agents: 1
+agents: 2
 image: rancher/k3s:v1.35.5-k3s1
 ports:
   - port: 127.0.0.1:8088:80

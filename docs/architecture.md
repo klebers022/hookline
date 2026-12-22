@@ -107,9 +107,9 @@ flowchart TB
     subgraph k3s["k3s (k3d no portfólio)"]
         traefik[Traefik] --> web
         subgraph ns["namespace hookline: Pod Security restricted, NetworkPolicies"]
-            web[web] --> api["api ×2"]
+            web["web ×2"] --> api["api ×2"]
             api --> pg[("postgres-0<br/>StatefulSet + PVC")]
-            deliver[deliver] --> mq[("rabbitmq-0<br/>StatefulSet + PVC")]
+            deliver["deliver ×2"] --> mq[("rabbitmq-0<br/>StatefulSet + PVC")]
             deliver --> pg
             backup[[CronJob backup]] --> pg
             backup --> store[("backup-store<br/>S3")]
@@ -129,6 +129,7 @@ flowchart TB
   - Sondas de partida, prontidão e vida, e limites de memória, em todos os pods.
   - Padrão `restricted`: sem root, sistema de arquivos só de leitura, sem capabilities.
   - NetworkPolicies negam a entrada por padrão: só os processos do Hookline alcançam o Postgres, e só o carteiro alcança o RabbitMQ.
+  - API, carteiro e painel com duas réplicas em nós diferentes (ADR 0017). O Postgres e o RabbitMQ ainda têm uma.
 - **GitOps** (ADR 0013): o Argo CD aplica o que está na `main`, com as imagens fixadas por SHA. Voltar uma versão é um `git revert`.
 - **Backup** (ADR 0014): `pg_dump` diário para um armazenamento S3, com a restauração testada no CI.
 - **Sem produção pública** (ADR 0015): tudo isso roda no k3d, o mesmo k3s da VPS que não saiu.
@@ -156,5 +157,6 @@ Detalhes na ADR 0010.
 | Nada aceito se perde sob falhas                   | [teste de caos](chaos.md): 10 mil eventos com o carteiro, o RabbitMQ, uma API e o Postgres derrubados; uma versão curta roda em cada PR                             |
 | A entrega começa em até 5 s                       | [capacidade](capacity.md): 100% das primeiras tentativas dentro do SLO a 200 e a 300 eventos/s, por 10 minutos                                                      |
 | As regras de entrega funcionam                    | testes de integração com Postgres e RabbitMQ reais (Testcontainers): duplicatas, queda do relay, carteiro morto antes do `ack`, SSRF, disjuntor, rotação de segredo |
+| Perder um pod ou drenar um nó não gera erro       | `pnpm k8s:ha-test`, em cada PR: nenhum pedido falha enquanto cada processo da aplicação perde um pod e um nó é drenado                                              |
 | O backup restaura                                 | `pnpm k8s:restore-test` no CI, e um ensaio que apagou os eventos e os restaurou                                                                                     |
 | Um evento com falha se diagnostica pelo navegador | teste Playwright no CI: falha, diagnóstico e reenvio pelo painel                                                                                                    |

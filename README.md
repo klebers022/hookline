@@ -220,6 +220,7 @@ A mesma stack roda num cluster Kubernetes local: o k3s, a distribuição que a V
 ```sh
 pnpm k8s:up
 pnpm k8s:smoke
+pnpm k8s:ha-test
 pnpm k8s:obs
 pnpm k8s:obs-check
 pnpm k8s:argocd
@@ -228,7 +229,8 @@ pnpm k8s:down
 
 - `pnpm k8s:up` cria o cluster `hookline` e um Secret com senhas e uma chave de criptografia aleatórias, que nunca vão para o Git. Depois aplica o `infra/k8s/overlays/local`. O painel fica em <http://hookline.localhost:8088>, e por ele o `/v1` chega à API. A porta 8088 evita conflito com a stack do compose.
 - `pnpm k8s:project <nome>` cria um projeto e mostra a API key dele.
-- `pnpm k8s:smoke` roda o teste de fumaça contra o cluster. Ele apaga o pod do worker de entrega durante uma entrega lenta e confere que as NetworkPolicies deixam a API alcançar o Postgres e barram outros pods.
+- `pnpm k8s:smoke` roda o teste de fumaça contra o cluster. Ele apaga os pods do worker de entrega durante uma entrega lenta e confere que as NetworkPolicies deixam a API alcançar o Postgres e barram outros pods.
+- `pnpm k8s:ha-test` envia eventos sem parar enquanto apaga um pod da API, do worker de entrega e do painel e drena um nó. Nenhum pedido pode falhar. Cada um dos três tem duas réplicas em nós diferentes; o Postgres e o RabbitMQ ainda têm uma ([ADR 17](docs/adr/0017-alta-disponibilidade.md)).
 - `pnpm k8s:obs` acrescenta Prometheus, Tempo, Loki, Alloy e Grafana, com os mesmos alertas e painel do compose, em <http://grafana.hookline.localhost:8088>. O `pnpm k8s:obs-check` confere que eles enxergam o app.
 - `pnpm k8s:argocd` instala o Argo CD, em <http://argocd.hookline.localhost:8088>, só para leitura sem login. A partir daí, o cluster sincroniza a partir da `main`, e uma mudança feita à mão é desfeita.
 
@@ -331,7 +333,7 @@ pnpm k8s:up chaos
 pnpm chaos
 ```
 
-O `pnpm chaos` publica 10 mil eventos a 50/s para três destinos de teste (um falha 10% das vezes, um fica fora do ar na primeira parte da rodada e um nunca responde) e, enquanto eles passam, derruba o carteiro (duas vezes), o RabbitMQ, um pod da API e o Postgres. Depois confere cada evento: cada um aceito está no banco uma vez, cada entrega terminou `succeeded` ou `dead`, a casa de teste recebeu cada entrega bem-sucedida e nenhuma linha da outbox ficou para trás. O overlay `chaos` encurta o calendário de tentativas e o disjuntor, para uma rodada levar cerca de 10 minutos. O job `k8s` do CI roda uma versão com 1.000 eventos em cada PR. O resultado, com o painel durante a rodada e os bugs que o teste encontrou, está em [docs/chaos.md](docs/chaos.md).
+O `pnpm chaos` publica 10 mil eventos a 50/s para três destinos de teste (um falha 10% das vezes, um fica fora do ar na primeira parte da rodada e um nunca responde) e, enquanto eles passam, derruba os carteiros, depois um deles, o RabbitMQ, um pod da API e o Postgres. Depois confere cada evento: cada um aceito está no banco uma vez, cada entrega terminou `succeeded` ou `dead`, a casa de teste recebeu cada entrega bem-sucedida e nenhuma linha da outbox ficou para trás. O overlay `chaos` encurta o calendário de tentativas e o disjuntor, para uma rodada levar cerca de 10 minutos. O job `k8s` do CI roda uma versão com 1.000 eventos em cada PR. O resultado, com o painel durante a rodada e os bugs que o teste encontrou, está em [docs/chaos.md](docs/chaos.md).
 
 ## Imagens publicadas
 

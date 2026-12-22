@@ -24,6 +24,9 @@ configMapGenerator:
     literals:
       - RETRY_DELAYS=1m,5m,30m,2h,6h
       - ALLOW_PRIVATE_TARGETS=false
+      # Each delivery worker counts on its own (ADR 8). With two, an endpoint
+      # gets at most 50 per second: halve this again if the workers double.
+      - ENDPOINT_RATE_LIMIT_PER_SECOND=25
       # Every process serves /metrics, /healthz and /readyz on this port.
       - METRICS_HOST=0.0.0.0
       - METRICS_PORT=9464

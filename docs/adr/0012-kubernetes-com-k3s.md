@@ -1,6 +1,6 @@
 # ADR 0012: Kubernetes com k3s, manifestos Kustomize e estado em StatefulSets próprios
 
-**Status:** aceita
+**Status:** aceita. A [ADR 0017](0017-alta-disponibilidade.md) revê a falta de alta disponibilidade, começando pela aplicação.
 
 ## Contexto
 

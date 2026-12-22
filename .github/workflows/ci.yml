@@ -94,7 +94,9 @@ jobs:
       - run: node scripts/smoke.mjs --k8s
       # The smoke test's traffic shows up as metrics, traces and logs.
       - run: node scripts/k8s.mjs obs-check
-      # The chaos test, shortened: 1,000 events while the worker, RabbitMQ,
+      # No request fails while each process loses a pod and a node is drained.
+      - run: node scripts/ha.mjs
+      # The chaos test, shortened: 1,000 events while the workers, RabbitMQ,
       # an API pod and Postgres are killed, and the proof that every event
       # was accepted once and every delivery ended.
       - run: node scripts/k8s.mjs up chaos

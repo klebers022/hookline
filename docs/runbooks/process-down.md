@@ -4,12 +4,12 @@
 
 ## O que significa
 
-O processo caiu, está travado ou não é alcançável pela rede. Com uma réplica só (o carteiro), a parte dele no caminho parou:
+O processo caiu, está travado ou não é alcançável pela rede. Cada um tem duas réplicas em nós diferentes, então perder uma só reduz a folga. O efeito abaixo é o de perder as duas:
 
-| Processo         | Efeito                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| API (2 réplicas) | a outra réplica atende; com as duas fora, o cliente recebe erro e precisa reenviar                            |
-| carteiro         | nenhuma entrega sai; os eventos continuam sendo aceitos ([Outbox parada](outbox-stuck.md) dispara em seguida) |
+| Processo | Efeito                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------- |
+| API      | o cliente recebe erro e precisa reenviar                                                                      |
+| carteiro | nenhuma entrega sai; os eventos continuam sendo aceitos ([Outbox parada](outbox-stuck.md) dispara em seguida) |
 
 ## Diagnóstico
 
@@ -40,4 +40,4 @@ kubectl -n hookline logs <pod> --previous
 
 ## Confirmação
 
-`kubectl -n hookline get pods` mostra todos `1/1 Running`, e o painel "No ar" volta a 1 para cada processo. Se o carteiro ficou fora por um tempo, espere um pico de entregas.
+`kubectl -n hookline get pods` mostra todos `1/1 Running`, e o painel "No ar" volta a 1 para cada processo. Se os dois carteiros ficaram fora por um tempo, espere um pico de entregas.

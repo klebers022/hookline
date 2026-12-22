@@ -21,7 +21,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const CLUSTER = 'hookline';
+// HOOKLINE_CLUSTER names another cluster, to test next to the main one.
+const CLUSTER = process.env.HOOKLINE_CLUSTER ?? 'hookline';
 const NAMESPACE = 'hookline';
 const IMAGES = ['api', 'worker', 'web', 'test-receiver'];
 
@@ -109,6 +110,7 @@ function ensureCluster() {
     run('k3d', [
       'cluster',
       'create',
+      CLUSTER,
       '--config',
       'infra/k8s/k3d.yaml',
       '--wait',
@@ -243,8 +245,8 @@ async function obsCheck() {
           data.result.filter(
             (series) => series.metric.job === job && series.value[1] === '1',
           ).length;
-        // Two API pods, one deliver.
-        return up('hookline') >= 3 && up('rabbitmq') === 1;
+        // Two API pods and two deliver pods.
+        return up('hookline') >= 4 && up('rabbitmq') === 1;
       },
     );
     await eventually('Prometheus loaded the alert rules', async () => {

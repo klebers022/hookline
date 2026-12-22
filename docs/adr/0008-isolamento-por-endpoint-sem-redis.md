@@ -23,7 +23,7 @@ Todos os clientes compartilham os mesmos workers. Um endpoint fora do ar ou lent
 
 ## Consequências
 
-- Com N workers, o limite real por endpoint é N × 50 envios por segundo. Isso é aceitável para proteger destinos, mas não serve como cota contratual.
+- Com N workers, o limite real por endpoint é N × 50 envios por segundo. Isso é aceitável para proteger destinos, mas não serve como cota contratual. No Kubernetes, com 2 carteiros, cada um fica com 25, para o total continuar 50 (ADR 0017).
 - Quando o circuito expira, as mensagens adiadas voltam juntas, até o limite de `prefetch` de cada worker. Se a primeira falhar, o circuito abre de novo.
 - Uma falha registra uma atualização na linha do endpoint. Em rajadas para o mesmo destino, essas atualizações disputam a mesma linha.
 - Sem o prazo, um endpoint fora do ar de vez seguraria as entregas por semanas: os adiamentos não gastam tentativas, e só cerca de uma passa a cada abertura do circuito. Com 1.000 entregas pendentes e o circuito de 5 minutos, seriam cerca de 20 dias até a DLQ. O teste de caos da fase 8 revelou isso, e o prazo foi acrescentado depois.
