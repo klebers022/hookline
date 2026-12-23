@@ -150,7 +150,7 @@ services:
   # Observability, with the "observability" profile (pnpm obs:up). It reads
   # the app services above, so start them with pnpm stack:up.
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     profiles: [observability]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
