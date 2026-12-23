@@ -15,10 +15,10 @@ configMapGenerator:
       - ALLOW_PRIVATE_TARGETS=true
 images:
   - name: ghcr.io/klebers022/hookline-api
-    newTag: sha-523c87d00632e6872ace66138ad102278129756d
+    newTag: sha-2ed03607c4c161abec97df05ecc50284f9af5018
   - name: ghcr.io/klebers022/hookline-worker
-    newTag: sha-523c87d00632e6872ace66138ad102278129756d
+    newTag: sha-2ed03607c4c161abec97df05ecc50284f9af5018
   - name: ghcr.io/klebers022/hookline-web
-    newTag: sha-523c87d00632e6872ace66138ad102278129756d
+    newTag: sha-2ed03607c4c161abec97df05ecc50284f9af5018
   - name: ghcr.io/klebers022/hookline-test-receiver
-    newTag: sha-523c87d00632e6872ace66138ad102278129756d
+    newTag: sha-2ed03607c4c161abec97df05ecc50284f9af5018
