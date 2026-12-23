@@ -46,7 +46,6 @@
     "project:create": "pnpm --filter @hookline/api project:create",
     "db:retention": "pnpm --filter @hookline/api retention",
     "dev:api": "pnpm --filter @hookline/api dev",
-    "dev:relay": "pnpm --filter @hookline/worker dev:relay",
     "dev:deliver": "pnpm --filter @hookline/worker dev:deliver",
     "dev:receiver": "pnpm --filter @hookline/test-receiver dev",
     "dev:web": "pnpm --filter @hookline/web dev"

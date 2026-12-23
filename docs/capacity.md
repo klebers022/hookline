@@ -7,6 +7,7 @@ Números medidos com os cenários do k6 em `load-tests/` (`pnpm load:ingest` e `
 **Tudo na mesma máquina de desenvolvimento,** então os números valem para ela e servem de referência, não de garantia:
 
 - **Máquina:** Windows 11 com Docker Desktop (WSL2); a VM do Docker tinha 12 CPUs e 7,7 GB de memória.
+- **Antes da ADR 16:** o relay ainda era um processo separado. Hoje ele roda dentro do carteiro.
 - **Na mesma máquina, ao mesmo tempo:** a stack (`pnpm stack:up`, com um processo de cada: API, relay e carteiro), Postgres 17, RabbitMQ 4.4, a observabilidade inteira (Prometheus, Tempo, Loki, Alloy e Grafana) e o próprio k6.
 - **Configuração de carga:** os limites de pedidos da API e de envio por endpoint foram aumentados, para não serem eles o gargalo medido. O tracing ficou ligado, como é o padrão, exceto onde está indicado.
 - **Destino:** cada evento vai para um endpoint, a casa de teste respondendo 200 na hora, para que o destino nunca seja o limite.

@@ -10,7 +10,7 @@ O que fazer quando algo dá errado no Hookline. Cada alerta do Prometheus aponta
 | [Muitas falhas de entrega](high-failure-rate.md) | alerta `HooklineHighFailureRate`                                     |
 | [Processo fora do ar](process-down.md)           | alerta `HooklineProcessDown`                                         |
 | [Postgres fora do ar](postgres-down.md)          | a API responde erro, e os logs mostram falhas de conexão com o banco |
-| [RabbitMQ fora do ar](rabbitmq-down.md)          | o relay e o carteiro ficam "não prontos", e a outbox para            |
+| [RabbitMQ fora do ar](rabbitmq-down.md)          | o carteiro fica "não pronto", e a outbox para                        |
 | [Restaurar o backup](restore.md)                 | dados perdidos ou estragados no banco                                |
 | [Voltar uma versão](rollback.md)                 | uma versão nova piorou algo                                          |
 
@@ -28,7 +28,7 @@ kubectl -n hookline exec postgres-0 -- psql -U hookline -d hookline -c "<consult
 kubectl -n hookline exec rabbitmq-0 -- rabbitmqctl list_queues name messages_ready messages_unacknowledged
 
 # Logs de um processo
-kubectl -n hookline logs deploy/relay --since=15m
+kubectl -n hookline logs deploy/deliver --since=15m
 
 # Prometheus, para consultas que o painel não mostra
 kubectl -n observability port-forward svc/prometheus 19090:9090
@@ -41,6 +41,6 @@ O painel "Hookline – visão geral" fica em `http://grafana.hookline.localhost:
 Vale lembrar o que é seguro antes de agir:
 
 - **Um evento aceito (`202`) já está no banco**, junto com as entregas e a outbox, na mesma transação. Nenhuma queda de processo o perde.
-- **Reiniciar o relay, o carteiro ou a API é sempre seguro.** O relay republica o que não marcou como publicado. O carteiro descarta uma mensagem cuja tentativa já está registrada.
+- **Reiniciar o carteiro ou a API é sempre seguro.** O carteiro, que também faz a triagem, republica o que não marcou como publicado e descarta uma mensagem cuja tentativa já está registrada.
 - **Duplicatas são permitidas** (entrega "pelo menos uma vez", ADR 4). O destino deduplica pelo `webhook-id`.
 - **Nunca apague linhas da outbox nem mensagens das filas à mão.** O banco é a fonte da verdade, e a DLQ é só um registro (ADR 5).

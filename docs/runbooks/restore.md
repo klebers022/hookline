@@ -24,7 +24,7 @@ pnpm k8s:restore hookline-20261113T200644Z.dump
 
 Sem nome, restaura a cópia mais recente. O comando:
 
-1. para a API, o relay e o carteiro, para nada escrever durante a troca;
+1. para a API e o carteiro, para nada escrever durante a troca;
 2. busca a cópia no armazenamento de backup;
 3. restaura com `pg_restore --clean --single-transaction`: ou tudo é trocado, ou o banco fica como estava;
 4. religa os processos com o número de réplicas que tinham, mesmo se a restauração falhar.
@@ -38,7 +38,7 @@ kubectl -n hookline exec postgres-0 -- psql -U hookline -d hookline -c "SELECT c
 kubectl -n hookline get pods
 ```
 
-Os pods `api`, `relay` e `deliver` voltam a `1/1`, e as contagens batem com as da cópia. Religue a sincronização automática do Argo CD.
+Os pods `api` e `deliver` voltam a `1/1`, e as contagens batem com as da cópia. Religue a sincronização automática do Argo CD.
 
 ## Depois
 

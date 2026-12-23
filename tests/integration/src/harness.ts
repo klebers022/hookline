@@ -34,8 +34,8 @@ export async function startHarness(
   await runMigrations(postgres.getConnectionUri());
 
   const pool = createPool(postgres.getConnectionUri());
-  // Each process gets a registry of its own, as in production, where each
-  // runs in its own Node process.
+  // The relay and the worker share a process in production (ADR 16); here
+  // each runs, and is measured, on its own, so a test can stop just one.
   const registries = {
     api: new Registry(),
     relay: new Registry(),
@@ -137,6 +137,8 @@ export async function startHarness(
 
   return {
     app,
+    databaseUrl: postgres.getConnectionUri(),
+    rabbitUrl: rabbit.getAmqpUrl(),
     encryptionKey,
     apiKey,
     pool,

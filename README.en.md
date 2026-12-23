@@ -12,7 +12,7 @@ _The dashboard shows every attempt of a delivery, with its HTTP status, duration
 
 ## What it demonstrates
 
-- **A delivery guarantee that survives crashes.** The API writes the event, its deliveries and an outbox row in one transaction; a relay publishes the outbox to RabbitMQ; the delivery worker records each attempt and schedules the next one in the same transaction. Duplicates are discarded by attempt number, and endpoints get a stable `webhook-id` to deduplicate.
+- **A delivery guarantee that survives crashes.** The API writes the event, its deliveries and an outbox row in one transaction; the delivery worker publishes the outbox to RabbitMQ, delivers, records each attempt and schedules the next one in the same transaction. Duplicates are discarded by attempt number, and endpoints get a stable `webhook-id` to deduplicate.
 - **Retries without timers.** Six attempts over about 8h36, through RabbitMQ quorum queues with a TTL that dead-letter back to the ready queue, then a dead-letter queue. A circuit breaker and a rate limit per endpoint keep one broken customer from slowing the others.
 - **Security where webhooks get it wrong.** Standard Webhooks signatures with secret rotation, SSRF protection that pins the validated IP (no DNS rebinding), hashed API keys and encrypted endpoint secrets.
 - **Operations.** Multi-arch images scanned by Trivy, k3s with Kustomize, restricted Pod Security and network policies, Argo CD syncing from `main`, Prometheus alerts with runbooks, traces that cross the queue, and a nightly backup whose restore is tested in CI.
@@ -20,7 +20,7 @@ _The dashboard shows every attempt of a delivery, with its HTTP status, duration
 
 ## Proven under chaos
 
-`pnpm chaos` publishes 10,000 events while it kills the delivery worker, the relay, RabbitMQ, one API pod and Postgres, then checks every event. The latest full run ([docs/chaos.md](docs/chaos.md)):
+`pnpm chaos` publishes 10,000 events while it kills the delivery worker, RabbitMQ, one API pod and Postgres, then checks every event. The latest full run ([docs/chaos.md](docs/chaos.md)):
 
 | Destination | Behaviour                    | Deliveries | Succeeded | Dead (in the DLQ) |
 | ----------- | ---------------------------- | ---------- | --------- | ----------------- |
@@ -38,8 +38,7 @@ Every accepted event is in the database exactly once, every delivery ended, and 
 flowchart LR
     client([Client]) -- "POST /v1/events" --> api[API]
     api -- "event + deliveries + outbox,<br/>one transaction" --> pg[(PostgreSQL)]
-    relay[Relay] -- reads the outbox --> pg
-    relay -- publishes --> mq{{RabbitMQ}}
+    deliver -- publishes the outbox --> mq{{RabbitMQ}}
     mq -- deliveries.ready --> worker[Delivery worker]
     worker -- signed POST --> endpoint([Customer endpoint])
     worker -- "attempt + next retry,<br/>one transaction" --> pg
@@ -115,10 +114,6 @@ pnpm dev:api
 ```
 
 ```bash
-pnpm dev:relay
-```
-
-```bash
 pnpm dev:deliver
 ```
 
@@ -185,8 +180,7 @@ Hookline calls URLs chosen by its clients, so it blocks requests to internal add
 On `SIGINT` or `SIGTERM`, each process finishes its work in progress before exiting:
 
 - **API:** stops accepting connections and answers the requests in progress.
-- **Relay:** finishes the batch it is publishing.
-- **Delivery worker:** stops taking messages and waits up to 15 seconds for the deliveries in progress. Messages still running at that point return to the queue, and the duplicate check keeps a recorded attempt from repeating.
+- **Delivery worker:** finishes the outbox batch it is publishing, stops taking messages and waits up to 15 seconds for the deliveries in progress. Messages still running at that point return to the queue, and the duplicate check keeps a recorded attempt from repeating.
 
 A second signal, or 30 seconds without finishing, ends the process at once.
 
@@ -205,14 +199,14 @@ pnpm stack:e2e
 pnpm stack:down
 ```
 
-`pnpm stack:up` builds the images from the `Dockerfile` and starts the whole stack: migrations, API at <http://localhost:3000>, relay, delivery worker, test receiver at <http://localhost:4000>, which endpoints reach as `http://test-receiver:4000/hooks`, and the dashboard at <http://localhost:8080>. It uses the same ports as the `pnpm dev:*` scripts, so run one or the other. `pnpm stack:smoke` publishes an event end to end and stops the delivery worker during a slow delivery to check that the delivery is still recorded. `pnpm stack:e2e` runs the Playwright test of the dashboard (install its browser once with `pnpm --filter @hookline/e2e exec playwright install chromium`): a delivery fails, and the test finds it, reads its attempts, enables its endpoint again and retries it until it succeeds. It needs short retry delays, so start the stack with `RETRY_DELAYS=1s,1s,1s,1s,1s pnpm stack:up`. CI runs both on every pull request.
+`pnpm stack:up` builds the images from the `Dockerfile` and starts the whole stack: migrations, API at <http://localhost:3000>, delivery worker, test receiver at <http://localhost:4000>, which endpoints reach as `http://test-receiver:4000/hooks`, and the dashboard at <http://localhost:8080>. It uses the same ports as the `pnpm dev:*` scripts, so run one or the other. `pnpm stack:smoke` publishes an event end to end and stops the delivery worker during a slow delivery to check that the delivery is still recorded. `pnpm stack:e2e` runs the Playwright test of the dashboard (install its browser once with `pnpm --filter @hookline/e2e exec playwright install chromium`): a delivery fails, and the test finds it, reads its attempts, enables its endpoint again and retries it until it succeeds. It needs short retry delays, so start the stack with `RETRY_DELAYS=1s,1s,1s,1s,1s pnpm stack:up`. CI runs both on every pull request.
 
 There are four images. The three Node ones run as the unprivileged `node` user with `node` as process 1:
 
 | Image                    | Command                                                                                                                |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | `hookline-api`           | `node dist/server.js` by default; also `node dist/scripts/migrate.js` and `node dist/scripts/create-project.js <name>` |
-| `hookline-worker`        | `node dist/main-deliver.js` by default; `node dist/main-relay.js` for the relay                                        |
+| `hookline-worker`        | `node dist/main-deliver.js`, which delivers and also publishes the outbox (the relay)                                  |
 | `hookline-test-receiver` | `node dist/main.js`                                                                                                    |
 
 `hookline-web` is nginx running as an unprivileged user on port 8080. It serves the dashboard and forwards `/v1` to `API_URL` (`http://api:3000` by default), so the browser sees a single origin and the API needs no CORS. Its responses carry a strict Content Security Policy, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
@@ -238,7 +232,7 @@ pnpm k8s:down
 - `pnpm k8s:obs` adds Prometheus, Tempo, Loki, Alloy and Grafana, with the same alerts and dashboard as compose, at <http://grafana.hookline.localhost:8088>. `pnpm k8s:obs-check` checks that they see the app.
 - `pnpm k8s:argocd` installs Argo CD, at <http://argocd.hookline.localhost:8088>, read-only without a login. From then on the cluster syncs from `main`, and a change made by hand is undone.
 
-The manifests are in `infra/k8s`: a Kustomize base, a `local` overlay and a `ci` overlay. Every pod has readiness and liveness probes and memory limits. Every pod runs under the `restricted` Pod Security standard: no root, a read-only root filesystem, no capabilities. Network policies deny incoming traffic unless allowed: only Hookline's processes reach Postgres, and only the relay and the delivery worker reach RabbitMQ. Retention runs as a daily CronJob. The `k8s` CI job does all of this on a k3d cluster, with the images built from the pull request.
+The manifests are in `infra/k8s`: a Kustomize base, a `local` overlay and a `ci` overlay. Every pod has readiness and liveness probes and memory limits. Every pod runs under the `restricted` Pod Security standard: no root, a read-only root filesystem, no capabilities. Network policies deny incoming traffic unless allowed: only Hookline's processes reach Postgres, and only the delivery worker reaches RabbitMQ. Retention runs as a daily CronJob. The `k8s` CI job does all of this on a k3d cluster, with the images built from the pull request.
 
 To deploy a newer `main`, run `pnpm k8s:bump`. It checks that the images of the latest commit on `main` are published and pins `overlays/local` to them. Merge that change through a pull request and Argo CD rolls it out; reverting the commit rolls it back. See ADRs [12](docs/adr/0012-kubernetes-com-k3s.md) and [13](docs/adr/0013-gitops-com-argo-cd.md).
 
@@ -251,7 +245,7 @@ pnpm obs:reload
 pnpm obs:down
 ```
 
-Each process serves `/metrics` (Prometheus format), `/healthz` and `/readyz` on an ops port of its own, which is never the API's public port: `METRICS_PORT`, 9464 in containers, and 9464, 9465 and 9466 for the API, the relay and the delivery worker under `pnpm dev:*`. It listens on `127.0.0.1` unless `METRICS_HOST` says otherwise.
+Each process serves `/metrics` (Prometheus format), `/healthz` and `/readyz` on an ops port of its own, which is never the API's public port: `METRICS_PORT`, 9464 in containers, and 9464 and 9466 for the API and the delivery worker under `pnpm dev:*`. It listens on `127.0.0.1` unless `METRICS_HOST` says otherwise.
 
 `pnpm obs:up` starts Prometheus at <http://localhost:9090>, Tempo for traces, Loki and Alloy for logs, and Grafana at <http://localhost:3001>, which opens on the "Hookline – visão geral" dashboard. Prometheus scrapes the containers started by `pnpm stack:up` and RabbitMQ's queue metrics. The dashboard and data sources are provisioned from `infra/observability`, so edit the JSON there rather than in the UI. After changing the dashboard or the alert rules, run `pnpm obs:reload`: Prometheus never rereads its rules on its own, and on Docker Desktop for Windows Grafana does not notice a file changed on the Windows side.
 
@@ -259,7 +253,7 @@ Each process serves `/metrics` (Prometheus format), `/healthz` and `/readyz` on 
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `hookline_http_request_duration_seconds`                                         | API latency by method, route and status class                            |
 | `hookline_events_accepted_total`, `hookline_deliveries_created_total`            | New events and the deliveries they fanned out to                         |
-| `hookline_outbox_pending`, `hookline_outbox_oldest_pending_age_seconds`          | Rows waiting for the relay; a growing age means it stopped               |
+| `hookline_outbox_pending`, `hookline_outbox_oldest_pending_age_seconds`          | Rows waiting to be published; a growing age means publishing stopped     |
 | `hookline_outbox_published_total`                                                | Messages published, by kind: `ready`, `wait` or `dead`                   |
 | `hookline_delivery_attempts_total`, `hookline_delivery_attempt_duration_seconds` | Attempts by outcome: `succeeded`, `retry`, `dead` or `endpoint_disabled` |
 | `hookline_delivery_first_attempt_delay_seconds`                                  | Time from accepting an event to its first attempt, the delivery SLO      |
@@ -270,9 +264,9 @@ Labels only take values from small, fixed sets. Per-endpoint detail stays in the
 
 ### Traces
 
-The API, relay and delivery worker send OpenTelemetry traces over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, which the compose stack does, pointing at Tempo. Without it, tracing does not load. The images load it with `node --import @hookline/shared/tracing` before the app, which traces HTTP requests, PostgreSQL queries and the webhook POST, and adds `trace_id` and `span_id` to log lines.
+The API and the delivery worker send OpenTelemetry traces over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, which the compose stack does, pointing at Tempo. Without it, tracing does not load. The images load it with `node --import @hookline/shared/tracing` before the app, which traces HTTP requests, PostgreSQL queries and the webhook POST, and adds `trace_id` and `span_id` to log lines.
 
-A trace crosses the outbox and the queue by hand: each outbox row stores the W3C trace context of the code that wrote it (`outbox.trace_context`), the relay publishes as a child of it and sends its own context in the message headers, and the delivery worker continues from there. So one trace shows `POST /v1/events`, the database writes, the publish, the delivery attempt and the endpoint's response. A retry, which can come hours later, starts a new trace with a link to the previous attempt's. In Grafana, open Explore, pick Tempo and search, for example, `{ name = "POST /v1/events" }`.
+A trace crosses the outbox and the queue by hand: each outbox row stores the W3C trace context of the code that wrote it (`outbox.trace_context`), the relay, inside the delivery worker, publishes as a child of it and sends its own context in the message headers, and the delivery worker continues from there. So one trace shows `POST /v1/events`, the database writes, the publish, the delivery attempt and the endpoint's response. A retry, which can come hours later, starts a new trace with a link to the previous attempt's. In Grafana, open Explore, pick Tempo and search, for example, `{ name = "POST /v1/events" }`.
 
 Webhook requests carry a `traceparent` header, so an endpoint that traces can join the same trace.
 
@@ -311,7 +305,7 @@ pnpm k8s:restore-test
 pnpm k8s:restore [hookline-<timestamp>.dump]
 ```
 
-In Kubernetes, a CronJob runs `pg_dump` every night at 02:30 UTC, half an hour before retention, and `rclone` sends the copy to an S3-compatible store in the cluster (the Versity S3 Gateway), which keeps 7 days of copies. `k8s:backup` runs it now. `k8s:restore-test` takes a backup, restores it into a throwaway Postgres and compares every table's row count with the live database; the `k8s` CI job runs it after the chaos test. `k8s:restore` restores a copy over the live database, stopping the API, the relay and the delivery worker meanwhile: everything written after that copy is lost, so read [the restore runbook](docs/runbooks/restore.md) first. Why this design, and its limits (the copy lives in the same cluster; up to a day of data lost): [ADR 14](docs/adr/0014-backup-com-pg-dump-em-s3.md).
+In Kubernetes, a CronJob runs `pg_dump` every night at 02:30 UTC, half an hour before retention, and `rclone` sends the copy to an S3-compatible store in the cluster (the Versity S3 Gateway), which keeps 7 days of copies. `k8s:backup` runs it now. `k8s:restore-test` takes a backup, restores it into a throwaway Postgres and compares every table's row count with the live database; the `k8s` CI job runs it after the chaos test. `k8s:restore` restores a copy over the live database, stopping the API and the delivery worker meanwhile: everything written after that copy is lost, so read [the restore runbook](docs/runbooks/restore.md) first. Why this design, and its limits (the copy lives in the same cluster; up to a day of data lost): [ADR 14](docs/adr/0014-backup-com-pg-dump-em-s3.md).
 
 ## Load tests
 
@@ -337,7 +331,7 @@ pnpm k8s:up chaos
 pnpm chaos
 ```
 
-`pnpm chaos` publishes 10,000 events at 50/s to three test destinations (one fails 10% of the time, one is down for the first part of the run, one never answers) and, while they flow, kills the delivery worker, the relay, RabbitMQ, one API pod and Postgres. Then it checks every event: each accepted one is in the database once, every delivery ended `succeeded` or `dead`, the test receiver got every successful one, and no outbox row is left. The `chaos` overlay shortens the retry schedule and the circuit breaker so a run takes about 10 minutes. The `k8s` CI job runs a 1,000-event version on every pull request. The result, with the dashboard during the run and the bugs it found, is in [docs/chaos.md](docs/chaos.md).
+`pnpm chaos` publishes 10,000 events at 50/s to three test destinations (one fails 10% of the time, one is down for the first part of the run, one never answers) and, while they flow, kills the delivery worker (twice), RabbitMQ, one API pod and Postgres. Then it checks every event: each accepted one is in the database once, every delivery ended `succeeded` or `dead`, the test receiver got every successful one, and no outbox row is left. The `chaos` overlay shortens the retry schedule and the circuit breaker so a run takes about 10 minutes. The `k8s` CI job runs a 1,000-event version on every pull request. The result, with the dashboard during the run and the bugs it found, is in [docs/chaos.md](docs/chaos.md).
 
 ## Published images
 

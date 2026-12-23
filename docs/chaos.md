@@ -46,6 +46,8 @@ O k6 (`load-tests/chaos.js`) publica a 50 eventos/s. Cada evento leva uma `Idemp
 | 122 s   | o destino `outage` volta              | o disjuntor fecha, e as entregas adiadas saem                         |
 | 142 s   | Postgres morto (SIGKILL)              | a API recusa enquanto ele volta; nada aceito se perde                 |
 
+> **Esta rodada é de antes da ADR 16,** quando a triagem (relay) era um processo separado. Hoje ela roda dentro do carteiro, e a falha dos 52 s derruba o carteiro pela segunda vez, com os dois papéis.
+
 ## Resultado
 
 ```text

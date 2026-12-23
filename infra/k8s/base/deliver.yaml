@@ -1,5 +1,6 @@
 # The postman: takes deliveries off the queue and calls the endpoints. The
-# image's default command runs it.
+# same process is the sorting room, which publishes the outbox to the queue
+# (ADR 16). The image's default command runs it.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -2,13 +2,13 @@
 
 **Sem alerta próprio.** Os sinais são:
 
-- o relay e o carteiro ficam `0/1` (o `/readyz` deles depende da conexão com o RabbitMQ);
+- o carteiro fica `0/1` (o `/readyz` dele depende da conexão com o RabbitMQ);
 - os logs mostram reconexões ao broker;
 - `HooklineOutboxStuck` dispara em 2 a 3 minutos.
 
 ## O que significa
 
-O RabbitMQ é a esteira. Sem ele, nada sai para entrega, mas **a API continua aceitando eventos**, porque grava só no Postgres. Tudo fica guardado na outbox, e o relay publica quando a esteira voltar.
+O RabbitMQ é a esteira. Sem ele, nada sai para entrega, mas **a API continua aceitando eventos**, porque grava só no Postgres. Tudo fica guardado na outbox, e o carteiro publica quando a esteira voltar.
 
 **As mensagens que já estavam nas filas sobrevivem:** as filas são quorum, gravadas em disco. As que estavam com um carteiro sem `ack` voltam para a fila e são deduplicadas pela tentativa registrada no banco.
 
@@ -30,7 +30,7 @@ kubectl -n hookline exec rabbitmq-0 -- rabbitmq-diagnostics alarms
 
 ## Ação
 
-- **Reiniciando sozinho:** espere a `startupProbe` passar. O relay e o carteiro reconectam sozinhos.
+- **Reiniciando sozinho:** espere a `startupProbe` passar. O carteiro reconecta sozinho.
 - **Alarme de disco:** veja as filas maiores. A DLQ guarda mensagens por 30 dias, e uma DLQ muito grande ocupa disco:
 
   ```sh
@@ -50,4 +50,4 @@ kubectl -n hookline exec rabbitmq-0 -- rabbitmq-diagnostics alarms
 
 ## Confirmação
 
-O relay e o carteiro voltam a `1/1`, a outbox esvazia e as filas voltam a se mover no painel "Mensagens por fila".
+O carteiro volta a `1/1`, a outbox esvazia e as filas voltam a se mover no painel "Mensagens por fila".

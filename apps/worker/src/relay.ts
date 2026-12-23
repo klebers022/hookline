@@ -67,9 +67,13 @@ export function startRelay({
   registry = new Registry(),
 }: RelayOptions) {
   const metrics = createOutboxMetrics(registry, pool, logger);
+  let settingUp: Promise<void> | undefined;
   const channel = broker.createChannel({
     json: false,
-    setup: (ch: ConfirmChannel) => declareTopology(ch),
+    setup: (ch: ConfirmChannel) => {
+      settingUp = declareTopology(ch);
+      return settingUp;
+    },
   });
 
   // Row locks let several relays run without publishing the same rows at once.
@@ -151,6 +155,9 @@ export function startRelay({
     async stop(): Promise<void> {
       stopped = true;
       await loop;
+      // Closing the channel in the middle of the setup would leave its
+      // pending replies unanswered.
+      await settingUp?.catch(() => {});
       await channel.close();
     },
   };

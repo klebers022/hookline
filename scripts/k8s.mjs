@@ -236,15 +236,15 @@ async function getJson(url) {
 async function obsCheck() {
   await withPortForward('prometheus', 19090, 9090, async (base) => {
     await eventually(
-      'Prometheus scrapes every API, relay and deliver pod and RabbitMQ',
+      'Prometheus scrapes every API and deliver pod and RabbitMQ',
       async () => {
         const { data } = await getJson(`${base}/api/v1/query?query=up`);
         const up = (job) =>
           data.result.filter(
             (series) => series.metric.job === job && series.value[1] === '1',
           ).length;
-        // Two API pods, one relay, one deliver.
-        return up('hookline') >= 4 && up('rabbitmq') === 1;
+        // Two API pods, one deliver.
+        return up('hookline') >= 3 && up('rabbitmq') === 1;
       },
     );
     await eventually('Prometheus loaded the alert rules', async () => {
@@ -420,7 +420,7 @@ async function restoreTest() {
 
 // The processes that write to the database. A restore stops them, so
 // nothing writes while the tables are replaced.
-const WRITERS = ['api', 'relay', 'deliver'];
+const WRITERS = ['api', 'deliver'];
 
 // Restores a backup over the live database: the latest one, or the one
 // named. Everything written after that backup is lost

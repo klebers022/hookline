@@ -6,9 +6,9 @@ interface WarnLogger {
 }
 
 // Gauges that read the database's state on each scrape: the outbox backlog
-// and the open circuit breakers. The API and the relay both register them,
-// so they keep reporting when either is down. A relay that stopped cannot
-// say its own outbox is stuck. Every process reports the same values, so
+// and the open circuit breakers. The API and the delivery worker both
+// register them, so they keep reporting when either is down. A worker that
+// stopped cannot say its outbox is stuck. Every process reports the same values, so
 // dashboards and alerts take their max(). A failed read keeps the last value
 // instead of failing the whole scrape.
 export function registerDatabaseGauges(

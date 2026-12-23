@@ -132,7 +132,7 @@
       "type": "stat",
       "id": 4,
       "title": "Outbox: linha mais antiga",
-      "description": "Há quanto tempo a linha pendente mais antiga espera a triagem. Se só cresce, o relay parou.",
+      "description": "Há quanto tempo a linha pendente mais antiga espera a triagem. Se só cresce, o carteiro, que também faz a triagem, parou.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -405,7 +405,7 @@
     {
       "type": "row",
       "id": 10,
-      "title": "Triagem (relay) e esteira (RabbitMQ)",
+      "title": "Triagem (outbox) e esteira (RabbitMQ)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1124,7 +1124,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service=~\"api|relay|deliver\", level=~\"warn|error|fatal\"}"
+          "expr": "{service=~\"api|deliver\", level=~\"warn|error|fatal\"}"
         }
       ]
     },

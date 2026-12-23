@@ -25,6 +25,9 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 # Node without the package managers it ships with, which the apps never use
 # and which only add files for a scanner to flag.
 FROM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS runtime
+# The base image is rebuilt less often than Alpine fixes its packages, so the
+# fixes are applied here.
+RUN apk upgrade --no-cache
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 ENV NODE_ENV=production
@@ -41,8 +44,7 @@ ENV HOST=0.0.0.0 PORT=3000 MIGRATIONS_DIR=/app/migrations
 EXPOSE 3000
 CMD ["node", "--enable-source-maps", "--import", "@hookline/shared/tracing", "dist/server.js"]
 
-# Runs the delivery worker by default; the relay is the same image with
-# dist/main-relay.js in place of dist/main-deliver.js.
+# The delivery worker, which also publishes the outbox (the relay).
 FROM runtime AS worker
 COPY --from=build /out/worker ./
 CMD ["node", "--enable-source-maps", "--import", "@hookline/shared/tracing", "dist/main-deliver.js"]
