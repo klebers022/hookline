@@ -220,6 +220,7 @@ The same stack runs in a local Kubernetes cluster: k3s, the distribution the pla
 ```sh
 pnpm k8s:up
 pnpm k8s:smoke
+pnpm k8s:ha-test
 pnpm k8s:obs
 pnpm k8s:obs-check
 pnpm k8s:argocd
@@ -228,7 +229,8 @@ pnpm k8s:down
 
 - `pnpm k8s:up` creates the `hookline` cluster and a Secret with random passwords and an encryption key, which never go to Git. It then applies `infra/k8s/overlays/local`. The dashboard is at <http://hookline.localhost:8088>; through it, `/v1` reaches the API. Port 8088 keeps it clear of the compose stack.
 - `pnpm k8s:project <name>` creates a project and prints its API key.
-- `pnpm k8s:smoke` runs the smoke test against the cluster. It deletes the delivery worker's pod during a slow delivery, and checks that the network policies let the API reach Postgres and keep other pods out.
+- `pnpm k8s:smoke` runs the smoke test against the cluster. It deletes the delivery worker's pods during a slow delivery, and checks that the network policies let the API reach Postgres and keep other pods out.
+- `pnpm k8s:ha-test` sends events without pause while it deletes a pod of the API, the delivery worker and the dashboard and drains a node. No request may fail. Each of the three has two replicas on different nodes; Postgres and RabbitMQ still have one ([ADR 17](docs/adr/0017-alta-disponibilidade.md)).
 - `pnpm k8s:obs` adds Prometheus, Tempo, Loki, Alloy and Grafana, with the same alerts and dashboard as compose, at <http://grafana.hookline.localhost:8088>. `pnpm k8s:obs-check` checks that they see the app.
 - `pnpm k8s:argocd` installs Argo CD, at <http://argocd.hookline.localhost:8088>, read-only without a login. From then on the cluster syncs from `main`, and a change made by hand is undone.
 
@@ -331,7 +333,7 @@ pnpm k8s:up chaos
 pnpm chaos
 ```
 
-`pnpm chaos` publishes 10,000 events at 50/s to three test destinations (one fails 10% of the time, one is down for the first part of the run, one never answers) and, while they flow, kills the delivery worker (twice), RabbitMQ, one API pod and Postgres. Then it checks every event: each accepted one is in the database once, every delivery ended `succeeded` or `dead`, the test receiver got every successful one, and no outbox row is left. The `chaos` overlay shortens the retry schedule and the circuit breaker so a run takes about 10 minutes. The `k8s` CI job runs a 1,000-event version on every pull request. The result, with the dashboard during the run and the bugs it found, is in [docs/chaos.md](docs/chaos.md).
+`pnpm chaos` publishes 10,000 events at 50/s to three test destinations (one fails 10% of the time, one is down for the first part of the run, one never answers) and, while they flow, kills the delivery workers, then one of them, RabbitMQ, one API pod and Postgres. Then it checks every event: each accepted one is in the database once, every delivery ended `succeeded` or `dead`, the test receiver got every successful one, and no outbox row is left. The `chaos` overlay shortens the retry schedule and the circuit breaker so a run takes about 10 minutes. The `k8s` CI job runs a 1,000-event version on every pull request. The result, with the dashboard during the run and the bugs it found, is in [docs/chaos.md](docs/chaos.md).
 
 ## Published images
 

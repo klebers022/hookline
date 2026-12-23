@@ -33,10 +33,10 @@ Siga o caminho do evento e ache onde ele espera:
 - **Pico de carga legítimo:** aumente as réplicas do carteiro. Com o Argo CD, isso entra por PR no overlay; sem ele, para testar:
 
   ```sh
-  kubectl -n hookline scale deploy/deliver --replicas=2
+  kubectl -n hookline scale deploy/deliver --replicas=3
   ```
 
-  Lembre que o limite de envio por destino é por réplica (ADR 8): com 2 réplicas, um destino pode receber o dobro.
+  Lembre que o limite de envio por destino é por réplica (ADR 8): são 25 por segundo em cada uma, então 3 réplicas podem mandar 75 por segundo a um destino.
 
 - **Um destino lento prendendo todos:** o disjuntor só abre com falhas, não com lentidão. Avise o cliente e, se for preciso, pause o endpoint dele (`PATCH /v1/endpoints/:id` com `"status": "disabled"`).
 - **Outbox ou RabbitMQ:** siga o runbook correspondente.

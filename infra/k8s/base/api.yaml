@@ -30,6 +30,18 @@ spec:
         app.kubernetes.io/name: api
     spec:
       automountServiceAccountToken: false
+      # One pod per node, so losing a node leaves the other. Nodes that are
+      # drained or gone do not count, so the last node standing takes both.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: api
+          # During a rollout, the pods being replaced do not count.
+          matchLabelKeys: [pod-template-hash]
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

@@ -1,6 +1,6 @@
 // The chaos test: publishes EVENTS events into the cluster while it kills,
-// one after the other, the delivery worker (twice), RabbitMQ, an API pod
-// and Postgres, with one destination failing at random, one away for a
+// one after the other, the delivery workers, then one of them, RabbitMQ,
+// an API pod and Postgres, with one destination failing at random, one away for a
 // while and one that never answers. Then it proves that every event was
 // accepted exactly once and that every delivery ended, delivered or dead.
 //
@@ -30,8 +30,8 @@ const SEND_SECONDS = EVENTS / RATE;
 const URL_BASE = process.env.HOOKLINE_URL ?? 'http://127.0.0.1:8088';
 // k6 runs in a container on the cluster's Docker network and goes in
 // through the same load balancer as the browser.
-const API_IN_NETWORK = 'http://k3d-hookline-serverlb';
-const NETWORK = 'k3d-hookline';
+const NETWORK = `k3d-${process.env.HOOKLINE_CLUSTER ?? 'hookline'}`;
+const API_IN_NETWORK = `http://${NETWORK}-serverlb`;
 const K6_IMAGE = 'grafana/k6:2.4.0';
 const RECEIVER_IN_CLUSTER = 'http://test-receiver:4000/hooks';
 
@@ -60,13 +60,13 @@ const OUTAGE_ENDS = at(0.6);
 const FAULTS = [
   {
     at: at(0.1),
-    what: 'Killed the delivery worker (SIGKILL)',
+    what: 'Killed every delivery worker (SIGKILL)',
     run: () => killPods('deliver'),
   },
   {
     at: at(0.25),
-    what: 'Killed the delivery worker again (SIGKILL)',
-    run: () => killPods('deliver'),
+    what: 'Killed one of the delivery workers (SIGKILL)',
+    run: () => kubectl('delete', 'pod', podsOf('deliver')[0], ...FORCE),
   },
   {
     at: at(0.4),

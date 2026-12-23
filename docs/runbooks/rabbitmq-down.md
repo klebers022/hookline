@@ -2,7 +2,7 @@
 
 **Sem alerta próprio.** Os sinais são:
 
-- o carteiro fica `0/1` (o `/readyz` dele depende da conexão com o RabbitMQ);
+- os carteiros ficam `0/1` (o `/readyz` deles depende da conexão com o RabbitMQ);
 - os logs mostram reconexões ao broker;
 - `HooklineOutboxStuck` dispara em 2 a 3 minutos.
 
