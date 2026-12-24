@@ -51,6 +51,7 @@ spec:
 ---
 # Only Hookline's own processes and scripts open the book of records,
 # the nightly backup reads it and a restore (pnpm k8s:restore) rewrites it.
+# The label is the one the CloudNativePG operator gives each instance.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -58,7 +59,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: postgres
+      cnpg.io/cluster: postgres
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -69,6 +70,26 @@ spec:
                 values: [api, deliver, migrate, retention, backup, restore]
       ports:
         - port: 5432
+    # The replicas copy from the primary (5432), and each instance asks the
+    # others how they are (8000): a primary cut off from them stops itself.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres
+      ports:
+        - port: 5432
+        - port: 8000
+    # The operator watches every instance and decides who is the primary.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - port: 5432
+        - port: 8000
 ---
 # Only the postman, who also sorts, uses the conveyor belt.
 apiVersion: networking.k8s.io/v1
@@ -112,7 +133,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [api, deliver, rabbitmq]
+        values: [api, deliver, rabbitmq, postgresql]
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -125,6 +146,7 @@ spec:
       ports:
         - port: 9464
         - port: 15692
+        - port: 9187
 ---
 # The backup store takes copies from the backup job and hands them to the
 # restore test and to a restore; nothing else reaches it.

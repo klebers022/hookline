@@ -18,7 +18,7 @@ Até a fase 5, a stack inteira subia com o Docker Compose numa máquina só. Nad
 
 A fase 7 acrescenta um overlay `prod` sem copiar manifestos.
 
-**Postgres e RabbitMQ como StatefulSets escritos à mão.** Cada um tem um pod de nome fixo, um volume próprio e um Service _headless_. O RabbitMQ guarda as filas sob o nome do nó (`rabbit@rabbitmq-0`), e o StatefulSet mantém esse nome entre reinícios.
+**Postgres e RabbitMQ como StatefulSets escritos à mão.** Cada um tem um pod de nome fixo, um volume próprio e um Service _headless_. O RabbitMQ guarda as filas sob o nome do nó (`rabbit@rabbitmq-0`), e o StatefulSet mantém esse nome entre reinícios. Desde a [ADR 0017](0017-alta-disponibilidade.md), o Postgres é cuidado por um operador.
 
 **Probes e recursos em todos os pods:**
 
@@ -55,7 +55,7 @@ A fase 7 acrescenta um overlay `prod` sem copiar manifestos.
 
 - **minikube ou kind:** rodam outro Kubernetes, não o da produção, e sem as NetworkPolicies e o Traefik do k3s.
 - **Helm:** os charts escondem os manifestos atrás de templates. O Kustomize mantém o YAML legível e é nativo do `kubectl`.
-- **Operadores (CloudNativePG, RabbitMQ Cluster Operator):** trariam backup e failover prontos, mas escondem o mecanismo e somam dois controladores a um nó pequeno. O backup entra na fase 7.
+- **Operadores (CloudNativePG, RabbitMQ Cluster Operator):** trariam backup e failover prontos, mas escondem o mecanismo e somam dois controladores a um nó pequeno. O backup entra na fase 7. A [ADR 0017](0017-alta-disponibilidade.md) revê isso para o Postgres.
 - **Segredos no Git desde já (Sealed Secrets ou SOPS):** num cluster local recriado a cada teste, a chave de selagem mudaria a cada vez.
 
 ## Consequências

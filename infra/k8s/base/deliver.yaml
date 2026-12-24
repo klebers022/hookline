@@ -61,7 +61,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: hookline-secrets, key: ENCRYPTION_KEY }
             - name: DATABASE_URL
-              value: postgres://hookline:$(POSTGRES_PASSWORD)@postgres:5432/hookline
+              value: postgres://hookline:$(POSTGRES_PASSWORD)@postgres-rw:5432/hookline
             - name: RABBITMQ_URL
               value: amqp://hookline:$(RABBITMQ_PASSWORD)@rabbitmq:5672
             - name: OTEL_SERVICE_NAME

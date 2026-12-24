@@ -32,7 +32,7 @@ spec:
           command:
             - sh
             - -c
-            - until pg_isready --host postgres --timeout 2; do sleep 1; done
+            - until pg_isready --host postgres-rw --timeout 2; do sleep 1; done
           securityContext:
             runAsUser: 70
             allowPrivilegeEscalation: false
@@ -63,7 +63,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: hookline-secrets, key: ENCRYPTION_KEY }
             - name: DATABASE_URL
-              value: postgres://hookline:$(POSTGRES_PASSWORD)@postgres:5432/hookline
+              value: postgres://hookline:$(POSTGRES_PASSWORD)@postgres-rw:5432/hookline
             - name: RABBITMQ_URL
               value: amqp://hookline:$(RABBITMQ_PASSWORD)@rabbitmq:5672
           resources:

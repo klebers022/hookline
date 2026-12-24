@@ -1,6 +1,6 @@
 # Restaurar o backup
 
-**Quando usar:** o banco perdeu dados ou ficou inconsistente: um `DELETE` ou `DROP` por engano, uma migração que estragou tabelas, um volume corrompido. Não use para uma queda simples do Postgres: veja [Postgres fora do ar](postgres-down.md).
+**Quando usar:** o banco perdeu dados ou ficou inconsistente: um `DELETE` ou `DROP` por engano, uma migração que estragou tabelas, um volume corrompido. Não use para uma queda simples do Postgres: veja [Postgres fora do ar](postgres-down.md). As réplicas não ajudam aqui: elas copiam o estrago na hora.
 
 ## Antes de começar
 
@@ -34,7 +34,7 @@ Enquanto ele roda, a API está fora: os clientes recebem erro e reenviam depois.
 ## Confirmação
 
 ```sh
-kubectl -n hookline exec postgres-0 -- psql -U hookline -d hookline -c "SELECT count(*) FROM events"
+kubectl -n hookline exec -c postgres $(kubectl -n hookline get pod -l cnpg.io/cluster=postgres,cnpg.io/instanceRole=primary -o name) -- psql -d hookline -c "SELECT count(*) FROM events"
 kubectl -n hookline get pods
 ```
 

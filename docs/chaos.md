@@ -46,7 +46,7 @@ O k6 (`load-tests/chaos.js`) publica a 50 eventos/s. Cada evento leva uma `Idemp
 | 122 s   | o destino `outage` volta              | o disjuntor fecha, e as entregas adiadas saem                         |
 | 142 s   | Postgres morto (SIGKILL)              | a API recusa enquanto ele volta; nada aceito se perde                 |
 
-> **Esta rodada é de antes da ADR 16,** quando a triagem (relay) era um processo separado. Hoje ela roda dentro do carteiro, e há dois carteiros (ADR 17): a falha dos 22 s derruba os dois, e a dos 52 s, só um. O RabbitMQ também tinha um nó só. Hoje tem três, e a falha dos 82 s mata o que lidera a fila `deliveries.ready`: os outros dois elegem um novo líder.
+> **Esta rodada é de antes da ADR 16,** quando a triagem (relay) era um processo separado. Hoje ela roda dentro do carteiro, e há dois carteiros (ADR 17): a falha dos 22 s derruba os dois, e a dos 52 s, só um. O RabbitMQ também tinha um nó só. Hoje tem três, e a falha dos 82 s mata o que lidera a fila `deliveries.ready`: os outros dois elegem um novo líder. O Postgres também tinha uma cópia só: hoje, a falha dos 142 s mata o primário, e uma réplica assume.
 
 ## Resultado
 
@@ -113,5 +113,5 @@ As primeiras rodadas falharam, e cada falha era um problema real, corrigido no s
 ## Limites desta prova
 
 - **Uma máquina só.** O cluster, o k6, a observabilidade e os testes rodam no mesmo notebook (Docker com 12 CPUs e 8 GB). Os tempos variam com a carga da máquina; a prova de nenhuma perda não depende deles.
-- **Postgres com uma réplica.** A queda dele para a ingestão por alguns segundos; o que o teste prova é que nada aceito se perde, não que a ingestão nunca para.
+- **A queda do primário do Postgres para a ingestão por alguns segundos,** até uma réplica assumir. O que o teste prova é que nada aceito se perde, não que a ingestão nunca para; o `pnpm k8s:ha-test` mede essa parada.
 - **Calendário curto.** O overlay usa esperas de segundos. A política é a mesma da produção, com tempos menores.

@@ -1,6 +1,7 @@
 // The local Kubernetes cluster (k3d), in a few commands:
-//   up [overlay]  creates the cluster if needed, the secrets, and applies the
-//                 overlay (local by default; ci in the CI job)
+//   up [overlay]  creates the cluster if needed, the Postgres operator and
+//                 the secrets, and applies the overlay (local by default; ci
+//                 in the CI job)
 //   down          deletes the cluster and everything in it
 //   images        builds the four images as hookline-*:ci and imports them
 //                 into the cluster, creating it if needed
@@ -16,10 +17,12 @@
 //                 compares every table's row count with the live one
 //   restore [NAME] restores the latest backup, or the one named, over the
 //                 live database (see docs/runbooks/restore.md first)
+import { Buffer } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { INSTANCES, psql } from './postgres.mjs';
 
 // HOOKLINE_CLUSTER names another cluster, to test next to the main one.
 const CLUSTER = process.env.HOOKLINE_CLUSTER ?? 'hookline';
@@ -53,7 +56,7 @@ function clusterExists() {
 // the repository. Sealed Secrets replaces this in phase 7. A Secret that
 // already exists is left alone, so the passwords stay the ones the
 // databases were created with.
-function ensureSecret(name, literals) {
+function ensureSecret(name, literals, type = 'Opaque') {
   const existing = run(
     'kubectl',
     [
@@ -80,6 +83,7 @@ function ensureSecret(name, literals) {
       'secret',
       'generic',
       name,
+      `--type=${type}`,
       ...Object.entries(literals).map(
         ([key, value]) => `--from-literal=${key}=${value}`,
       ),
@@ -98,6 +102,28 @@ function ensureSecrets() {
     RABBITMQ_PASSWORD: randomBytes(24).toString('hex'),
     ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   });
+  // The same password, in the format the Postgres operator reads (ADR 17).
+  const password = run(
+    'kubectl',
+    [
+      '--namespace',
+      NAMESPACE,
+      'get',
+      'secret',
+      'hookline-secrets',
+      '--output',
+      'jsonpath={.data.POSTGRES_PASSWORD}',
+    ],
+    { quiet: true },
+  );
+  ensureSecret(
+    'hookline-postgres',
+    {
+      username: 'hookline',
+      password: Buffer.from(password, 'base64').toString(),
+    },
+    'kubernetes.io/basic-auth',
+  );
   // What the RabbitMQ nodes recognize each other by (ADR 17).
   ensureSecret('hookline-rabbitmq', {
     ERLANG_COOKIE: randomBytes(32).toString('hex'),
@@ -148,39 +174,70 @@ function waitForRollouts(namespace) {
   }
 }
 
-// A cluster from before RabbitMQ had three nodes cannot be updated in place:
-// Kubernetes refuses the change, and the old queues belong to a node name
-// that no longer exists. Stop before changing anything.
-function refuseSingleRabbitMQ() {
-  const service = run(
-    'kubectl',
-    [
-      '--namespace',
-      NAMESPACE,
-      'get',
-      'statefulset',
-      'rabbitmq',
-      '--ignore-not-found',
-      '--output',
-      'jsonpath={.spec.serviceName}',
-    ],
-    { quiet: true },
-  ).trim();
-  if (service === 'rabbitmq') {
+// A cluster from before RabbitMQ and Postgres had three copies cannot be
+// updated in place: Kubernetes refuses the change to RabbitMQ, whose old
+// queues belong to a node name that no longer exists, and the new Postgres
+// would start empty next to the old one. Stop before changing anything.
+function refuseSingleCopies() {
+  const serviceOf = (statefulSet) =>
+    run(
+      'kubectl',
+      [
+        '--namespace',
+        NAMESPACE,
+        'get',
+        'statefulset',
+        statefulSet,
+        '--ignore-not-found',
+        '--output',
+        'jsonpath={.spec.serviceName}',
+      ],
+      { quiet: true },
+    ).trim();
+  const old = [
+    serviceOf('rabbitmq') === 'rabbitmq' && 'RabbitMQ',
+    serviceOf('postgres') && 'Postgres',
+  ].filter(Boolean);
+  if (old.length > 0) {
     throw new Error(
-      'This cluster has the old single RabbitMQ and must be created again: pnpm k8s:down, then pnpm k8s:up. That erases its data, including projects and API keys.',
+      `This cluster has the old single ${old.join(' and ')} and must be created again: pnpm k8s:down, then pnpm k8s:up. That erases its data, including projects and API keys.`,
     );
   }
 }
 
+// The operator that runs Postgres (ADR 17). It must be there before the
+// overlay, which has a kind of object only it defines.
+function ensurePostgresOperator() {
+  run(
+    'kubectl',
+    [
+      'apply',
+      '--server-side',
+      '--force-conflicts',
+      '--kustomize',
+      'infra/k8s/cnpg',
+    ],
+    { quiet: true },
+  );
+  waitForRollouts('cnpg-system');
+}
+
 function up(overlay = 'local') {
   ensureCluster();
-  refuseSingleRabbitMQ();
+  refuseSingleCopies();
+  ensurePostgresOperator();
   run('kubectl', ['apply', '--filename', 'infra/k8s/base/namespace.yaml']);
   ensureSecrets();
   // A Job's pod template cannot change, so the migration starts over.
   kubectl('delete', 'job', 'migrate', '--ignore-not-found');
   run('kubectl', ['apply', '--kustomize', `infra/k8s/overlays/${overlay}`]);
+  // The first time, the operator makes one instance after the other.
+  kubectl(
+    'wait',
+    'cluster.postgresql.cnpg.io/postgres',
+    '--for=condition=Ready',
+    '--timeout=600s',
+  );
   kubectl('wait', 'job/migrate', '--for=condition=complete', '--timeout=300s');
   waitForRollouts(NAMESPACE);
   console.log('The stack is up: http://hookline.localhost:8088');
@@ -268,15 +325,20 @@ async function getJson(url) {
 async function obsCheck() {
   await withPortForward('prometheus', 19090, 9090, async (base) => {
     await eventually(
-      'Prometheus scrapes every API, deliver and RabbitMQ pod',
+      'Prometheus scrapes every API, deliver, RabbitMQ and Postgres pod',
       async () => {
         const { data } = await getJson(`${base}/api/v1/query?query=up`);
         const up = (job) =>
           data.result.filter(
             (series) => series.metric.job === job && series.value[1] === '1',
           ).length;
-        // Two API pods, two deliver pods and three RabbitMQ nodes.
-        return up('hookline') >= 4 && up('rabbitmq') === 3;
+        // Two API pods, two deliver pods, three RabbitMQ nodes and three
+        // Postgres instances.
+        return (
+          up('hookline') >= 4 &&
+          up('rabbitmq') === 3 &&
+          up('postgres') === INSTANCES
+        );
       },
     );
     await eventually('Prometheus loaded the alert rules', async () => {
@@ -408,30 +470,7 @@ async function restoreTest() {
     throw new Error('The restore failed');
   }
   const restored = parseCounts(logs);
-  const live = parseCounts(
-    run(
-      'kubectl',
-      [
-        '--namespace',
-        NAMESPACE,
-        'exec',
-        'postgres-0',
-        '--',
-        'psql',
-        '--username',
-        'hookline',
-        '--dbname',
-        'hookline',
-        '--tuples-only',
-        '--no-align',
-        '--field-separator',
-        ' ',
-        '--command',
-        COUNT_TABLES,
-      ],
-      { quiet: true },
-    ),
-  );
+  const live = parseCounts(psql(COUNT_TABLES, ' '));
   console.log(logs.split('\n').find((line) => line.startsWith('restored')));
   console.log(
     `\n${'table'.padEnd(20)} ${'live'.padStart(9)} ${'restored'.padStart(10)}`,

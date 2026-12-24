@@ -1,27 +1,34 @@
 // The high availability test: sends events without pause while it takes
 // away, one after the other, a pod of each application process, the RabbitMQ
 // node that leads the ready queue, and then a whole Kubernetes node's worth
-// of them. No request may fail, not even once: unlike the chaos test,
-// nothing here is retried. Deliveries must keep leaving while a RabbitMQ
-// node is away, and in the end every event must have been delivered.
+// of them, a Postgres replica included. No request may fail, not even once:
+// unlike the chaos test, nothing here is retried. Deliveries must keep
+// leaving while a RabbitMQ node is away.
+//
+// Then it takes away the Postgres primary, first in order and then with
+// SIGKILL. Requests do fail while a replica takes over, so here the test
+// measures for how long. In the end every accepted event must have been
+// delivered.
 //
 //   pnpm k8s:up   (any overlay)
 //   pnpm k8s:ha-test
-//
-// Postgres stays where it is: it still has one pod.
 import { execFile } from 'node:child_process';
 import { clearInterval, setInterval } from 'node:timers';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { INSTANCE, INSTANCES, PRIMARY } from './postgres.mjs';
 
 const URL_BASE = process.env.HOOKLINE_URL ?? 'http://127.0.0.1:8088';
 const RECEIVER_IN_CLUSTER = 'http://test-receiver:4000/hooks/ha';
 const APPS = ['api', 'deliver', 'web'];
 const SELECTOR = `app.kubernetes.io/name in (${APPS.join(',')})`;
-// What leaves a drained node: the application and its RabbitMQ node.
-const DRAINED = `app.kubernetes.io/name in (${[...APPS, 'rabbitmq'].join(',')})`;
+// What leaves a drained node: the application, its RabbitMQ node and its
+// Postgres replica.
+const DRAINED = `app.kubernetes.io/name in (${[...APPS, 'rabbitmq', 'postgresql'].join(',')})`;
 const RABBITMQ_NODES = 3;
 const RATE = 20;
+// The longest the API may go without accepting events in a failover.
+const FAILOVER_SECONDS = 60;
 
 // Never blocks: the events keep going out while a command runs.
 async function kubectl(...args) {
@@ -55,6 +62,7 @@ async function request(path, { method = 'GET', body, apiKey } = {}) {
       ...(apiKey && { authorization: `Bearer ${apiKey}` }),
     },
     body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}`);
@@ -67,7 +75,14 @@ async function waitForRollouts() {
     await kubectl('rollout', 'status', `deploy/${app}`, '--timeout=120s');
   }
   await waitForRabbitMQ();
+  await waitForPostgres();
 }
+
+const isReady = ({ metadata, status }) =>
+  !metadata.deletionTimestamp &&
+  status.conditions?.some(
+    ({ type, status }) => type === 'Ready' && status === 'True',
+  );
 
 // Counts the pods themselves: right after one is deleted, the StatefulSet's
 // status can still say that every replica is ready.
@@ -84,18 +99,53 @@ async function waitForRabbitMQ() {
         'json',
       ),
     );
-    const ready = items.filter(
-      ({ metadata, status }) =>
-        !metadata.deletionTimestamp &&
-        status.conditions?.some(
-          ({ type, status }) => type === 'Ready' && status === 'True',
-        ),
-    );
-    if (ready.length === RABBITMQ_NODES) {
+    if (items.filter(isReady).length === RABBITMQ_NODES) {
       return;
     }
     if (Date.now() > deadline) {
       throw new Error('RabbitMQ does not have every node ready');
+    }
+    await sleep(1000);
+  }
+}
+
+async function postgresPrimary() {
+  const { items } = JSON.parse(
+    await kubectl('get', 'pods', '--selector', PRIMARY, '--output', 'json'),
+  );
+  return items.find(isReady);
+}
+
+// Waits until every instance is ready and the primary has recorded that both
+// replicas have its confirmed commits. Until it does, the operator promotes
+// no one, so taking the primary away again would leave no database.
+async function waitForPostgres() {
+  const deadline = Date.now() + 240_000;
+  for (;;) {
+    const [{ items }, primary, quorum] = await Promise.all([
+      kubectl('get', 'pods', '--selector', INSTANCE, '--output', 'json').then(
+        JSON.parse,
+      ),
+      postgresPrimary(),
+      kubectl(
+        'get',
+        'failoverquorums.postgresql.cnpg.io',
+        'postgres',
+        '--ignore-not-found',
+        '--output',
+        'json',
+      ).then((output) => JSON.parse(output || '{}')),
+    ]);
+    if (
+      items.filter(isReady).length === INSTANCES &&
+      primary &&
+      quorum.status?.primary === primary.metadata.name &&
+      quorum.status.standbyNames?.length === INSTANCES - 1
+    ) {
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error('Postgres does not have every instance ready');
     }
     await sleep(1000);
   }
@@ -171,22 +221,36 @@ await request('/v1/endpoints', {
 });
 
 const accepted = [];
-const errors = [];
 let current = 'before any disruption';
-const inFlight = new Set();
 let n = 0;
-const sender = setInterval(() => {
-  const during = current;
-  const sent = request('/v1/events', {
-    method: 'POST',
-    apiKey,
-    body: { type: 'ha.event', payload: { n: n++ } },
-  })
-    .then((event) => accepted.push(event.id))
-    .catch((error) => errors.push(`${during}: ${error.message}`))
-    .finally(() => inFlight.delete(sent));
-  inFlight.add(sent);
-}, 1000 / RATE);
+
+// Sends events until the returned function is called. That one waits for the
+// last answers and returns when each event was accepted, and the errors.
+function startSending() {
+  const acceptedAt = [];
+  const errors = [];
+  const inFlight = new Set();
+  const timer = setInterval(() => {
+    const during = current;
+    const sent = request('/v1/events', {
+      method: 'POST',
+      apiKey,
+      body: { type: 'ha.event', payload: { n: n++ } },
+    })
+      .then((event) => {
+        accepted.push(event.id);
+        acceptedAt.push(Date.now());
+      })
+      .catch((error) => errors.push(`${during}: ${error.message}`))
+      .finally(() => inFlight.delete(sent));
+    inFlight.add(sent);
+  }, 1000 / RATE);
+  return async () => {
+    clearInterval(timer);
+    await Promise.all(inFlight);
+    return { acceptedAt, errors };
+  };
+}
 
 // Waits until every process has all of its pods ready again.
 async function settle() {
@@ -234,6 +298,8 @@ async function deliversNow(description) {
   );
 }
 
+const stopSending = startSending();
+let steady;
 let drained;
 try {
   await sleep(3000);
@@ -251,9 +317,15 @@ try {
   await kubectl('delete', 'pod', leader);
   await waitForRabbitMQ();
 
-  // The node with the most of the application on it. Only the application's
-  // pods and RabbitMQ are evicted, through the disruption budgets.
-  const perNode = Map.groupBy(await pods(), (pod) => pod.node);
+  // The node with the most of the application on it, other than the Postgres
+  // primary's: draining that one changes the primary, which comes later. Only
+  // the application, RabbitMQ and Postgres are evicted, through the
+  // disruption budgets.
+  const primaryNode = (await postgresPrimary()).spec.nodeName;
+  const perNode = Map.groupBy(
+    (await pods()).filter((pod) => pod.node !== primaryNode),
+    (pod) => pod.node,
+  );
   const [node, onNode] = [...perNode].sort(
     ([, a], [, b]) => b.length - a.length,
   )[0];
@@ -275,19 +347,63 @@ try {
     (await pods()).every((pod) => pod.node !== node),
     node,
   );
-  // The RabbitMQ pod of that node has nowhere else to go, so until the
-  // uncordon the queues run on the other two.
-  await deliversNow('Deliveries leave with a RabbitMQ node away');
+  // The RabbitMQ and Postgres pods of that node have nowhere else to go, so
+  // until the uncordon each runs on the other two.
+  await deliversNow(
+    'Deliveries leave with a RabbitMQ node and a Postgres replica away',
+  );
 } finally {
-  clearInterval(sender);
+  steady = await stopSending();
   if (drained) {
     await kubectl('uncordon', drained);
   }
 }
+check(
+  'No request failed',
+  steady.errors.length === 0,
+  `${steady.acceptedAt.length} accepted, ${steady.errors.length} failed ${steady.errors.slice(0, 5).join('; ')}`,
+);
 await waitForRabbitMQ();
-await Promise.all(inFlight);
 
-const deadline = Date.now() + 60_000;
+// Takes the Postgres primary away while events are sent, and measures the
+// longest time between two accepted ones: requests that wait count as much
+// as requests that fail.
+for (const [how, flags] of [
+  ['in order', ['--wait=false']],
+  ['with SIGKILL', ['--force', '--grace-period=0', '--wait=false']],
+]) {
+  await waitForPostgres();
+  const old = (await postgresPrimary()).metadata.name;
+  current = `taking the Postgres primary away ${how}`;
+  console.log(`- ${current}: ${old}`);
+  const stop = startSending();
+  let result;
+  try {
+    await sleep(2000);
+    await kubectl('delete', 'pod', old, ...flags);
+    // The old primary comes back as a replica of the new one.
+    await sleep(5000);
+    await waitForPostgres();
+    await settle();
+    await sleep(2000);
+  } finally {
+    result = await stop();
+  }
+  const { acceptedAt, errors } = result;
+  acceptedAt.sort((a, b) => a - b);
+  const longest =
+    Math.max(...acceptedAt.slice(1).map((at, i) => at - acceptedAt[i])) / 1000;
+  const primary = (await postgresPrimary()).metadata.name;
+  check(
+    `A replica took over from a primary taken away ${how}`,
+    primary !== old && longest <= FAILOVER_SECONDS,
+    `${old} to ${primary}, ${longest.toFixed(1)} s without accepting events, ${acceptedAt.length} accepted, ${errors.length} failed`,
+  );
+}
+
+// A delivery the worker could not record in the meantime waits for its turn
+// to be tried again.
+const deadline = Date.now() + 120_000;
 let pending = [...accepted];
 while (pending.length > 0 && Date.now() < deadline) {
   const statuses = await Promise.all(
@@ -305,11 +421,6 @@ while (pending.length > 0 && Date.now() < deadline) {
   }
 }
 
-check(
-  'No request failed',
-  errors.length === 0,
-  `${accepted.length} accepted, ${errors.length} failed ${errors.slice(0, 5).join('; ')}`,
-);
 check(
   'Every accepted event was delivered',
   pending.length === 0,

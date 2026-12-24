@@ -2,17 +2,17 @@
 
 O que fazer quando algo dá errado no Hookline. Cada alerta do Prometheus aponta para o seu runbook (`runbook_url`).
 
-| Runbook                                          | Quando usar                                                          |
-| ------------------------------------------------ | -------------------------------------------------------------------- |
-| [Outbox parada](outbox-stuck.md)                 | alerta `HooklineOutboxStuck`                                         |
-| [Entregas na DLQ](dead-letters.md)               | alerta `HooklineDeadLetters`                                         |
-| [1ª tentativa lenta](first-attempt-slow.md)      | alerta `HooklineFirstAttemptSlow`                                    |
-| [Muitas falhas de entrega](high-failure-rate.md) | alerta `HooklineHighFailureRate`                                     |
-| [Processo fora do ar](process-down.md)           | alerta `HooklineProcessDown`                                         |
-| [Postgres fora do ar](postgres-down.md)          | a API responde erro, e os logs mostram falhas de conexão com o banco |
-| [RabbitMQ fora do ar](rabbitmq-down.md)          | alerta `HooklineRabbitMQNodeDown`, ou o carteiro "não pronto"        |
-| [Restaurar o backup](restore.md)                 | dados perdidos ou estragados no banco                                |
-| [Voltar uma versão](rollback.md)                 | uma versão nova piorou algo                                          |
+| Runbook                                          | Quando usar                                                     |
+| ------------------------------------------------ | --------------------------------------------------------------- |
+| [Outbox parada](outbox-stuck.md)                 | alerta `HooklineOutboxStuck`                                    |
+| [Entregas na DLQ](dead-letters.md)               | alerta `HooklineDeadLetters`                                    |
+| [1ª tentativa lenta](first-attempt-slow.md)      | alerta `HooklineFirstAttemptSlow`                               |
+| [Muitas falhas de entrega](high-failure-rate.md) | alerta `HooklineHighFailureRate`                                |
+| [Processo fora do ar](process-down.md)           | alerta `HooklineProcessDown`                                    |
+| [Postgres fora do ar](postgres-down.md)          | alerta `HooklinePostgresReplicaMissing`, ou a API responde erro |
+| [RabbitMQ fora do ar](rabbitmq-down.md)          | alerta `HooklineRabbitMQNodeDown`, ou o carteiro "não pronto"   |
+| [Restaurar o backup](restore.md)                 | dados perdidos ou estragados no banco                           |
+| [Voltar uma versão](rollback.md)                 | uma versão nova piorou algo                                     |
 
 ## Antes de começar
 
@@ -21,8 +21,8 @@ Os comandos valem para o cluster (k3d ou k3s), no namespace `hookline`. No Docke
 **Atalhos usados nos runbooks:**
 
 ```sh
-# SQL no banco
-kubectl -n hookline exec postgres-0 -- psql -U hookline -d hookline -c "<consulta>"
+# SQL no banco, no pod que é o primário agora
+kubectl -n hookline exec -c postgres $(kubectl -n hookline get pod -l cnpg.io/cluster=postgres,cnpg.io/instanceRole=primary -o name) -- psql -d hookline -c "<consulta>"
 
 # Filas do RabbitMQ: prontas e sem ack
 kubectl -n hookline exec sts/rabbitmq -c rabbitmq -- rabbitmqctl list_queues name messages_ready messages_unacknowledged

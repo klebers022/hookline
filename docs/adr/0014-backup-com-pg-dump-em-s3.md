@@ -45,7 +45,7 @@ O procedimento está em `docs/runbooks/restore.md`.
 - **MinIO:** era o plano. As imagens oficiais (`minio/minio` no Docker Hub e no Quay) não são mais distribuídas, e fixar uma imagem que não se consegue baixar quebra o CI. O Versity S3 Gateway é um processo só, com licença Apache 2.0, e grava os objetos como arquivos comuns, o que facilita inspecionar.
 - **SeaweedFS ou Garage:** também falam S3, mas exigem mais peças (mestre, volumes, filer) ou um layout de cluster para configurar. É peso demais para guardar um arquivo por dia.
 - **Backup físico com WAL contínuo (pgBackRest, WAL-G):** permite voltar a qualquer instante, não só à última cópia diária. É o certo para produção com dados de clientes, mas traz o arquivamento de WAL, a retenção de base backups e mais um processo para operar. Para um banco de demonstração, o RPO de um dia é aceitável.
-- **Operador (CloudNativePG):** resolveria backup e réplicas juntos, mas substituiria o StatefulSet escrito à mão, que é parte do que este projeto mostra (ADR 0012).
+- **Operador (CloudNativePG):** resolveria backup e réplicas juntos, mas substituiria o StatefulSet escrito à mão, que é parte do que este projeto mostra (ADR 0012). A [ADR 0017](0017-alta-disponibilidade.md) adotou o operador para as réplicas; o backup continua sendo este.
 - **Snapshot do volume:** o `local-path` do k3s não tem snapshots.
 
 ## Consequências

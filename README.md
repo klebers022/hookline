@@ -227,10 +227,10 @@ pnpm k8s:argocd
 pnpm k8s:down
 ```
 
-- `pnpm k8s:up` cria o cluster `hookline` e um Secret com senhas e uma chave de criptografia aleatórias, que nunca vão para o Git. Depois aplica o `infra/k8s/overlays/local`. O painel fica em <http://hookline.localhost:8088>, e por ele o `/v1` chega à API. A porta 8088 evita conflito com a stack do compose.
+- `pnpm k8s:up` cria o cluster `hookline`, instala o operador do Postgres e cria Secrets com senhas e uma chave de criptografia aleatórias, que nunca vão para o Git. Depois aplica o `infra/k8s/overlays/local`. O painel fica em <http://hookline.localhost:8088>, e por ele o `/v1` chega à API. A porta 8088 evita conflito com a stack do compose.
 - `pnpm k8s:project <nome>` cria um projeto e mostra a API key dele.
 - `pnpm k8s:smoke` roda o teste de fumaça contra o cluster. Ele apaga os pods do worker de entrega durante uma entrega lenta e confere que as NetworkPolicies deixam a API alcançar o Postgres e barram outros pods.
-- `pnpm k8s:ha-test` envia eventos sem parar enquanto apaga um pod da API, do worker de entrega e do painel, apaga o nó do RabbitMQ que lidera a fila e drena um nó do cluster. Nenhum pedido pode falhar, e as entregas continuam saindo com um RabbitMQ a menos. Os três processos têm duas réplicas em nós diferentes, e o RabbitMQ tem três; o Postgres ainda tem uma ([ADR 17](docs/adr/0017-alta-disponibilidade.md)).
+- `pnpm k8s:ha-test` envia eventos sem parar enquanto apaga um pod da API, do worker de entrega e do painel, apaga o nó do RabbitMQ que lidera a fila e drena um nó do cluster, com um RabbitMQ e uma réplica do Postgres. Nenhum pedido pode falhar, e as entregas continuam saindo. Depois ele tira o primário do Postgres duas vezes e mede quanto tempo a API fica sem aceitar eventos até uma réplica assumir. Os três processos têm duas réplicas em nós diferentes, e o RabbitMQ e o Postgres têm três cópias ([ADR 17](docs/adr/0017-alta-disponibilidade.md)).
 - `pnpm k8s:obs` acrescenta Prometheus, Tempo, Loki, Alloy e Grafana, com os mesmos alertas e painel do compose, em <http://grafana.hookline.localhost:8088>. O `pnpm k8s:obs-check` confere que eles enxergam o app.
 - `pnpm k8s:argocd` instala o Argo CD, em <http://argocd.hookline.localhost:8088>, só para leitura sem login. A partir daí, o cluster sincroniza a partir da `main`, e uma mudança feita à mão é desfeita.
 
@@ -280,14 +280,15 @@ Os processos só escrevem linhas JSON no stdout. O Alloy lê os logs dos contêi
 
 As regras de alerta ficam em `infra/observability/prometheus/alerts.yml`, e `pnpm obs:test-rules` roda os testes delas com o promtool, como o CI faz:
 
-| Alerta                     | Dispara quando                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `HooklineOutboxStuck`      | A linha pendente mais antiga da outbox passa de 60 s por 2 minutos                                     |
-| `HooklineDeadLetters`      | Uma entrega chegou à DLQ nos últimos 10 minutos                                                        |
-| `HooklineFirstAttemptSlow` | O p99 do atraso até a 1ª tentativa passa de 5 s por 5 minutos (SLO)                                    |
-| `HooklineHighFailureRate`  | Mais da metade das entregas falhou ou esperou um disjuntor aberto nos últimos 5 minutos, por 2 minutos |
-| `HooklineProcessDown`      | O Prometheus não consegue coletar um processo por um minuto                                            |
-| `HooklineRabbitMQNodeDown` | O Prometheus não consegue coletar um nó do RabbitMQ por 2 minutos                                      |
+| Alerta                           | Dispara quando                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `HooklineOutboxStuck`            | A linha pendente mais antiga da outbox passa de 60 s por 2 minutos                                     |
+| `HooklineDeadLetters`            | Uma entrega chegou à DLQ nos últimos 10 minutos                                                        |
+| `HooklineFirstAttemptSlow`       | O p99 do atraso até a 1ª tentativa passa de 5 s por 5 minutos (SLO)                                    |
+| `HooklineHighFailureRate`        | Mais da metade das entregas falhou ou esperou um disjuntor aberto nos últimos 5 minutos, por 2 minutos |
+| `HooklineProcessDown`            | O Prometheus não consegue coletar um processo por um minuto                                            |
+| `HooklineRabbitMQNodeDown`       | O Prometheus não consegue coletar um nó do RabbitMQ por 2 minutos                                      |
+| `HooklinePostgresReplicaMissing` | O primário do Postgres tem menos de duas réplicas por 2 minutos                                        |
 
 Ainda não há envio de avisos: os alertas disparados aparecem na página Alerts do Prometheus e no painel. Cada alerta aponta para o seu runbook (`runbook_url`), em [docs/runbooks](docs/runbooks/README.md), que também cobre o Postgres ou o RabbitMQ fora do ar e como voltar uma versão. Os incidentes ficam registrados em [docs/postmortems](docs/postmortems/README.md).
 
