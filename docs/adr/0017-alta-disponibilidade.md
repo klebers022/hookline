@@ -1,6 +1,6 @@
 # ADR 0017: Alta disponibilidade, em etapas
 
-**Status:** aceita. A etapa 1 (aplicação) está feita; RabbitMQ e Postgres vêm nas etapas 2 e 3.
+**Status:** aceita. As etapas 1 (aplicação) e 2 (RabbitMQ) estão feitas; o Postgres vem na etapa 3.
 
 ## Contexto
 
@@ -25,18 +25,33 @@ A [ADR 0012](0012-kubernetes-com-k3s.md) aceitou, na v1, um pod de cada peça, c
 | 2        | 570             | 0                |
 | 1        | 442             | 94               |
 
+**Etapa 2: RabbitMQ com três nós.**
+
+- **Três, e não dois:** uma fila quorum só anda com a maioria das cópias. Com dois nós, perder um pararia tudo, como antes.
+- **Cada fila tem uma cópia em cada nó.** As filas já eram quorum (ADR 0005), então o código e a topologia não mudaram. Se uma fila nascer antes de os três entrarem no cluster, o RabbitMQ completa as cópias sozinho.
+- **Um por nó do Kubernetes, com `podAntiAffinity` obrigatória.** Aqui ela é a escolha certa: duas cópias no mesmo nó cairiam juntas, e o volume já prende o pod ao nó.
+- **Os nós se acham por nome.** O `rabbitmq-0` começa o cluster, e os outros tentam entrar nele até conseguir. Desde a versão 4.1, isso não precisa de permissão na API do Kubernetes.
+- **Um Service para os clientes e outro para os nós:** o `rabbitmq` leva o carteiro a qualquer nó pronto, e o `rabbitmq-nodes` dá um nome fixo a cada um.
+- **O cookie do Erlang vem de um Secret,** copiado por um init container para um arquivo que só o RabbitMQ lê. As portas entre os nós só abrem para eles.
+- **Um nó só para quando as filas podem ficar sem ele.** O `preStop` espera até um minuto por isso, para uma atualização não parar o segundo enquanto o primeiro ainda recebe o que perdeu.
+
+Num ensaio com três contêineres e a mesma configuração, a fila voltou a aceitar mensagens 70 ms depois da morte do líder, e nenhuma das 201 mensagens se perdeu. O `pnpm k8s:ha-test` apaga o líder da fila, drena um nó com o RabbitMQ dele e exige que uma entrega saia com esse nó fora.
+
 ## Alternativas consideradas
 
 - **Só aumentar as réplicas, sem espalhar:** as duas podem cair no mesmo nó, e perdê-lo derruba o processo inteiro.
-- **`podAntiAffinity` obrigatória:** também separa, mas deixa um pod sem lugar quando sobra um nó só.
+- **`podAntiAffinity` obrigatória na aplicação:** também separa, mas deixa um pod sem lugar quando sobra um nó só.
+- **RabbitMQ Cluster Operator:** a forma que o RabbitMQ recomenda no Kubernetes. Para um cluster fixo de três nós, soma um controlador e CRDs, e esconde o mecanismo que este projeto quer mostrar.
 - **HorizontalPodAutoscaler:** resolve carga, não disponibilidade, e a carga da demonstração não pede.
 - **Limite de envio exato, no Redis:** continua não valendo mais um serviço (ADR 0008).
 
 ## Consequências
 
 - Perder um pod da aplicação, ou drenar o nó dele, não gera erro para o cliente.
-- **Ainda param tudo:** o Postgres e o RabbitMQ, com um pod cada e o volume preso ao nó. Drenar o nó de um deles interrompe o serviço até ele voltar, e isso muda nas etapas 2 e 3.
+- Perder um nó do RabbitMQ não para as entregas. Perder dois para as filas até um voltar; a API continua aceitando, e os eventos esperam na outbox.
+- **Ainda para tudo:** o Postgres, com um pod e o volume preso ao nó. Isso muda na etapa 3.
 - **O teste cobre saídas ordenadas.** Um nó que morre sem aviso ainda recebe pedidos até o Kubernetes notar, em cerca de 40 s, e as réplicas dele só são recriadas depois de 5 minutos. A outra atende enquanto isso, mas parte dos pedidos pode falhar.
 - O Traefik, a observabilidade e o armazenamento do backup continuam com uma réplica.
 - Os três nós são contêineres na mesma máquina: isso prova a troca entre nós, não a queda da máquina.
-- Um cluster criado antes desta etapa tem dois nós, o que basta para as duas réplicas.
+- **Um cluster criado antes da etapa 2 precisa ser recriado** (`pnpm k8s:down` e `pnpm k8s:up`), o que apaga os dados dele. O Kubernetes não deixa mudar esses campos do StatefulSet, e as filas antigas pertencem a um nome de nó que deixou de existir. O `pnpm k8s:up` confere isso e para antes de mudar qualquer coisa. O Argo CD não confere: num cluster antigo, a sincronização falha.
+- Três nós do RabbitMQ gastam cerca de 400 MB parados, contra 130 MB de um.

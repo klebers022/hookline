@@ -61,5 +61,5 @@ A fase 7 acrescenta um overlay `prod` sem copiar manifestos.
 ## Consequências
 
 - `pnpm k8s:up`, `k8s:smoke`, `k8s:obs` e `k8s:obs-check` sobem e conferem tudo, e o job `k8s` do CI faz o mesmo num k3d no runner.
-- Um único nó, um único Postgres e um único RabbitMQ: não há alta disponibilidade, como o escopo da v1 aceita.
+- Um único nó, um único Postgres e um único RabbitMQ: não há alta disponibilidade, como o escopo da v1 aceita. A [ADR 0017](0017-alta-disponibilidade.md) muda isso em etapas.
 - A pausa das NetworkPolicies em pods novos é uma peculiaridade do k3s, coberta pelos _init containers_ e pelas tentativas dos processos longos.

@@ -98,6 +98,10 @@ function ensureSecrets() {
     RABBITMQ_PASSWORD: randomBytes(24).toString('hex'),
     ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   });
+  // What the RabbitMQ nodes recognize each other by (ADR 17).
+  ensureSecret('hookline-rabbitmq', {
+    ERLANG_COOKIE: randomBytes(32).toString('hex'),
+  });
   // The keys of the backup store (ADR 14).
   ensureSecret('hookline-backup', {
     ACCESS_KEY_ID: `hookline-${randomBytes(6).toString('hex')}`,
@@ -144,8 +148,34 @@ function waitForRollouts(namespace) {
   }
 }
 
+// A cluster from before RabbitMQ had three nodes cannot be updated in place:
+// Kubernetes refuses the change, and the old queues belong to a node name
+// that no longer exists. Stop before changing anything.
+function refuseSingleRabbitMQ() {
+  const service = run(
+    'kubectl',
+    [
+      '--namespace',
+      NAMESPACE,
+      'get',
+      'statefulset',
+      'rabbitmq',
+      '--ignore-not-found',
+      '--output',
+      'jsonpath={.spec.serviceName}',
+    ],
+    { quiet: true },
+  ).trim();
+  if (service === 'rabbitmq') {
+    throw new Error(
+      'This cluster has the old single RabbitMQ and must be created again: pnpm k8s:down, then pnpm k8s:up. That erases its data, including projects and API keys.',
+    );
+  }
+}
+
 function up(overlay = 'local') {
   ensureCluster();
+  refuseSingleRabbitMQ();
   run('kubectl', ['apply', '--filename', 'infra/k8s/base/namespace.yaml']);
   ensureSecrets();
   // A Job's pod template cannot change, so the migration starts over.
@@ -238,15 +268,15 @@ async function getJson(url) {
 async function obsCheck() {
   await withPortForward('prometheus', 19090, 9090, async (base) => {
     await eventually(
-      'Prometheus scrapes every API and deliver pod and RabbitMQ',
+      'Prometheus scrapes every API, deliver and RabbitMQ pod',
       async () => {
         const { data } = await getJson(`${base}/api/v1/query?query=up`);
         const up = (job) =>
           data.result.filter(
             (series) => series.metric.job === job && series.value[1] === '1',
           ).length;
-        // Two API pods and two deliver pods.
-        return up('hookline') >= 4 && up('rabbitmq') === 1;
+        // Two API pods, two deliver pods and three RabbitMQ nodes.
+        return up('hookline') >= 4 && up('rabbitmq') === 3;
       },
     );
     await eventually('Prometheus loaded the alert rules', async () => {

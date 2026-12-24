@@ -15,7 +15,7 @@ Siga o caminho do evento e ache onde ele espera:
 2. **Na fila `deliveries.ready` (o carteiro não acompanha):**
 
    ```sh
-   kubectl -n hookline exec rabbitmq-0 -- rabbitmqctl list_queues name messages_ready messages_unacknowledged
+   kubectl -n hookline exec sts/rabbitmq -c rabbitmq -- rabbitmqctl list_queues name messages_ready messages_unacknowledged
    ```
 
    Muitas mensagens prontas em `deliveries.ready` indicam que os carteiros estão ocupados.

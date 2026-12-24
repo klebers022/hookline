@@ -1,6 +1,6 @@
 // The chaos test: publishes EVENTS events into the cluster while it kills,
-// one after the other, the delivery workers, then one of them, RabbitMQ,
-// an API pod and Postgres, with one destination failing at random, one away for a
+// one after the other, the delivery workers, then one of them, the RabbitMQ
+// node that leads the ready queue, an API pod and Postgres, with one destination failing at random, one away for a
 // while and one that never answers. Then it proves that every event was
 // accepted exactly once and that every delivery ended, delivered or dead.
 //
@@ -70,8 +70,8 @@ const FAULTS = [
   },
   {
     at: at(0.4),
-    what: 'Killed RabbitMQ (SIGKILL)',
-    run: () => kubectl('delete', 'pod', 'rabbitmq-0', ...FORCE),
+    what: 'Killed RabbitMQ, the node leading deliveries.ready (SIGKILL)',
+    run: () => kubectl('delete', 'pod', readyQueueLeader(), ...FORCE),
   },
   {
     at: at(0.55),
@@ -175,24 +175,42 @@ function elapsed(start) {
   return `${((Date.now() - start) / 1000).toFixed(0).padStart(4)}s`;
 }
 
-// The dead letter queue keeps messages for 30 days, so the test compares
-// its depth before and after.
-function deadLetters() {
+// Any RabbitMQ node answers for the whole cluster.
+function queue(name, column) {
   const queues = JSON.parse(
     kubectl(
       'exec',
-      'rabbitmq-0',
+      'statefulset/rabbitmq',
+      '--container',
+      'rabbitmq',
       '--',
       'rabbitmqctl',
       'list_queues',
       'name',
-      'messages',
+      column,
       '--quiet',
       '--formatter',
       'json',
     ),
   );
-  return queues.find((queue) => queue.name === 'deliveries.dlq')?.messages ?? 0;
+  return queues.find((candidate) => candidate.name === name)?.[column];
+}
+
+// The pod whose copy of the ready queue takes every message first: losing
+// it forces an election. Its node name is rabbit@<pod>.rabbitmq-nodes...
+function readyQueueLeader() {
+  const leader = queue('deliveries.ready', 'leader');
+  const pod = leader?.match(/^rabbit@([^.]+)\./)?.[1];
+  if (!pod) {
+    throw new Error(`No leader for deliveries.ready: ${leader}`);
+  }
+  return pod;
+}
+
+// The dead letter queue keeps messages for 30 days, so the test compares
+// its depth before and after.
+function deadLetters() {
+  return queue('deliveries.dlq', 'messages') ?? 0;
 }
 
 function runK6(apiKey, runId) {

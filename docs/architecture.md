@@ -109,7 +109,7 @@ flowchart TB
         subgraph ns["namespace hookline: Pod Security restricted, NetworkPolicies"]
             web["web ×2"] --> api["api ×2"]
             api --> pg[("postgres-0<br/>StatefulSet + PVC")]
-            deliver["deliver ×2"] --> mq[("rabbitmq-0<br/>StatefulSet + PVC")]
+            deliver["deliver ×2"] --> mq[("rabbitmq ×3<br/>StatefulSet + PVC")]
             deliver --> pg
             backup[[CronJob backup]] --> pg
             backup --> store[("backup-store<br/>S3")]
@@ -128,8 +128,8 @@ flowchart TB
   - Postgres e RabbitMQ em StatefulSets próprios.
   - Sondas de partida, prontidão e vida, e limites de memória, em todos os pods.
   - Padrão `restricted`: sem root, sistema de arquivos só de leitura, sem capabilities.
-  - NetworkPolicies negam a entrada por padrão: só os processos do Hookline alcançam o Postgres, e só o carteiro alcança o RabbitMQ.
-  - API, carteiro e painel com duas réplicas em nós diferentes (ADR 0017). O Postgres e o RabbitMQ ainda têm uma.
+  - NetworkPolicies negam a entrada por padrão: só os processos do Hookline alcançam o Postgres, e só o carteiro alcança o RabbitMQ, além dos próprios nós dele entre si.
+  - API, carteiro e painel com duas réplicas em nós diferentes, e o RabbitMQ com três, cada fila copiada em todos (ADR 0017). O Postgres ainda tem uma.
 - **GitOps** (ADR 0013): o Argo CD aplica o que está na `main`, com as imagens fixadas por SHA. Voltar uma versão é um `git revert`.
 - **Backup** (ADR 0014): `pg_dump` diário para um armazenamento S3, com a restauração testada no CI.
 - **Sem produção pública** (ADR 0015): tudo isso roda no k3d, o mesmo k3s da VPS que não saiu.

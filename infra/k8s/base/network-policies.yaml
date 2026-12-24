@@ -89,6 +89,18 @@ spec:
                 values: [deliver]
       ports:
         - port: 5672
+    # The nodes find each other (4369) and copy the queues (25672). A command
+    # such as rabbitmqctl list_queues asks every node, and each one answers
+    # to a port of the pod it runs in (35672 to 35682): without them it hangs.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - port: 4369
+        - port: 25672
+        - port: 35672
+          endPort: 35682
 ---
 # Prometheus, in the observability namespace, reads the metrics ports.
 apiVersion: networking.k8s.io/v1

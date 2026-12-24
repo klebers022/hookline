@@ -1,12 +1,14 @@
-# The conveyor belt. RabbitMQ keeps its queues under its node name,
-# rabbit@<hostname>; the StatefulSet keeps the hostname rabbitmq-0, so a new
-# pod finds the queues the old one left on the volume.
+# The conveyor belt: three RabbitMQ nodes, one per Kubernetes node (ADR 17).
+# Every queue is a quorum queue with a copy on each, so losing one node
+# loses no message and stops no delivery; losing two stops the queues until
+# one is back.
+#
+# The address the clients use: any node that is ready serves every queue.
 apiVersion: v1
 kind: Service
 metadata:
   name: rabbitmq
 spec:
-  clusterIP: None
   selector:
     app.kubernetes.io/name: rabbitmq
   ports:
@@ -15,13 +17,33 @@ spec:
     - name: management
       port: 15672
 ---
+# How the nodes find each other: a stable DNS name per pod. A node is only
+# ready after it joined the others, so the names must exist before that.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-nodes
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - name: epmd
+      port: 4369
+    - name: clustering
+      port: 25672
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: rabbitmq
 spec:
-  serviceName: rabbitmq
-  replicas: 1
+  serviceName: rabbitmq-nodes
+  replicas: 3
+  # All at once. After a full stop, the nodes need a majority to start, and
+  # one at a time the first would wait for the second forever.
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app.kubernetes.io/name: rabbitmq
@@ -31,11 +53,50 @@ spec:
         app.kubernetes.io/name: rabbitmq
     spec:
       automountServiceAccountToken: false
+      # Two copies of a queue on one node would be lost together. The volume
+      # ties each pod to its node anyway, so it waits for that node.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: rabbitmq
+      # Up to 60 s in preStop, then a clean stop.
+      terminationGracePeriodSeconds: 120
       securityContext:
         runAsNonRoot: true
         runAsUser: 100
         runAsGroup: 101
         seccompProfile: { type: RuntimeDefault }
+      # The nodes trust each other through a shared cookie, which RabbitMQ
+      # refuses if anyone else can read it. A mounted Secret would be
+      # readable by the group, so it is copied to a file of its own.
+      initContainers:
+        - name: cookie
+          image: rabbitmq:4.4-management-alpine
+          command:
+            - sh
+            - -ec
+            - |
+              umask 077
+              rm -f /var/lib/rabbitmq/.erlang.cookie
+              printf %s "$ERLANG_COOKIE" > /var/lib/rabbitmq/.erlang.cookie
+              chmod 400 /var/lib/rabbitmq/.erlang.cookie
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            - name: ERLANG_COOKIE
+              valueFrom:
+                secretKeyRef: { name: hookline-rabbitmq, key: ERLANG_COOKIE }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
       containers:
         - name: rabbitmq
           image: rabbitmq:4.4-management-alpine
@@ -44,6 +105,15 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: { fieldPath: metadata.name }
+            # RabbitMQ keeps its queues under its node name. This one stays
+            # the same when the pod is replaced, and the others can resolve it.
+            - name: RABBITMQ_USE_LONGNAME
+              value: 'true'
+            - name: RABBITMQ_NODENAME
+              value: rabbit@$(POD_NAME).rabbitmq-nodes.hookline.svc.cluster.local
             - name: RABBITMQ_DEFAULT_USER
               value: hookline
             - name: RABBITMQ_DEFAULT_PASS
@@ -57,6 +127,17 @@ spec:
             # The rabbitmq_prometheus plugin, which Prometheus scrapes.
             - name: prometheus
               containerPort: 15692
+          # A replaced pod is ready before its queues caught up. Stopping the
+          # next one then could leave a queue without a majority, so it waits
+          # until every queue can spare this node, for up to a minute.
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - rabbitmq-upgrade
+                  - await_online_quorum_plus_one
+                  - --timeout
+                  - '60'
           # Booting takes a while; the other probes wait for this one.
           startupProbe:
             exec:
@@ -83,8 +164,18 @@ spec:
               mountPath: /tmp
             - name: data
               mountPath: /var/lib/rabbitmq
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/30-cluster.conf
+              subPath: 30-cluster.conf
+              readOnly: true
+            - name: config
+              mountPath: /etc/rabbitmq/enabled_plugins
+              subPath: enabled_plugins
+              readOnly: true
       # The root filesystem is read-only; these are the places it writes.
       volumes:
+        - name: config
+          configMap: { name: rabbitmq-config }
         - name: tmp
           emptyDir: {}
   volumeClaimTemplates:
@@ -95,3 +186,14 @@ spec:
         resources:
           requests:
             storage: 2Gi
+---
+# Draining takes one node at a time: two of the three keep the majority.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rabbitmq
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
