@@ -7,6 +7,13 @@ export type PoolClient = pg.PoolClient;
 // network cut, an administrator ending the session.
 export type ConnectionErrorHandler = (error: Error) => void;
 
+// The longest wait for a connection, a new one or a free one in the pool.
+// The driver sets no limit: when the primary is replaced, an attempt already
+// on its way to the old address only fails when the system gives up, over a
+// minute later, and enough of those take every place in the pool. The next
+// attempt reaches the new primary (ADR 17).
+const CONNECTION_TIMEOUT_MS = 5_000;
+
 // A connection Postgres closes (on a restart it sends 57P01,
 // admin_shutdown) emits 'error'. An 'error' event with no listener ends
 // the Node process, so every connection gets one: an idle connection is
@@ -16,7 +23,10 @@ export function createPool(
   connectionString: string,
   onConnectionError: ConnectionErrorHandler = () => {},
 ): Pool {
-  const pool = new pg.Pool({ connectionString });
+  const pool = new pg.Pool({
+    connectionString,
+    connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
+  });
   pool.on('error', onConnectionError);
   pool.on('connect', (client) => client.on('error', onConnectionError));
   return pool;
