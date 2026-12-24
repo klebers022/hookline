@@ -48,7 +48,16 @@ Num ensaio com três contêineres e a mesma configuração, a fila voltou a acei
 - **O backup diário continua** (ADR 0014). Réplica não é backup: um `DELETE` errado chega às três na hora.
 - **O compose e os testes de integração seguem com um Postgres simples.** O código não mudou, só o endereço.
 
-O `pnpm k8s:ha-test` drena um nó com uma réplica, sem aceitar nenhum erro. Depois tira o primário duas vezes, em ordem e com SIGKILL: mede quanto tempo a API fica sem aceitar eventos, reprova acima de 60 s e confere que cada evento aceito foi entregue. O teste de caos também mata o primário.
+O `pnpm k8s:ha-test` drena um nó com uma réplica, sem aceitar nenhum erro. Depois tira o primário duas vezes, em ordem e à força: mede quanto tempo a API fica sem aceitar eventos, reprova acima de 60 s e confere que cada evento aceito foi entregue. O teste de caos também mata o primário.
+
+Medido no CI em 24 de dezembro de 2026, a 20 eventos por segundo:
+
+| Como o primário saiu                 | Sem aceitar eventos | Aceitos | Com erro |
+| ------------------------------------ | ------------------- | ------- | -------- |
+| Em ordem                             | 6,6 s               | 383     | 37       |
+| À força (`--force --grace-period=0`) | 6,5 s               | 381     | 35       |
+
+Os 1.680 eventos aceitos no teste inteiro foram entregues. **Os dois tempos quase iguais pedem cuidado:** o segundo ficou abaixo dos 15 s que a réplica espera quando o primário some sem avisar. O mais provável é que, mesmo apagado à força, o Postgres ainda tenha conseguido encerrar e liberar o lugar. Esses números valem para a perda do pod, não para a de um nó inteiro.
 
 ## Alternativas consideradas
 
@@ -65,10 +74,10 @@ O `pnpm k8s:ha-test` drena um nó com uma réplica, sem aceitar nenhum erro. Dep
 
 - Perder um pod da aplicação, ou drenar o nó dele, não gera erro para o cliente.
 - Perder um nó do RabbitMQ não para as entregas. Perder dois para as filas até um voltar; a API continua aceitando, e os eventos esperam na outbox.
-- Perder uma réplica do Postgres não gera erro. **Perder o primário gera, por alguns segundos:** a API recusa eventos até a réplica assumir, e o cliente reenvia. Depois de uma morte sem aviso, a réplica ainda espera 15 s antes de assumir, para ter certeza de que o primário antigo não está vivo.
+- Perder uma réplica do Postgres não gera erro. **Perder o primário gera, por alguns segundos:** a API recusa eventos até a réplica assumir, e o cliente reenvia. Quando ele some sem avisar, a réplica ainda espera 15 s antes de assumir, para ter certeza de que o primário antigo não está vivo.
 - **Perder duas instâncias do Postgres para as escritas,** mesmo com uma no ar. Perder o primário de novo logo depois de uma troca, antes de as réplicas o alcançarem, também: o operador espera em vez de arriscar.
 - Cada commit espera por uma segunda gravação em disco, em outro nó.
-- **O teste cobre saídas ordenadas.** Um nó que morre sem aviso ainda recebe pedidos até o Kubernetes notar, em cerca de 40 s, e as réplicas dele só são recriadas depois de 5 minutos. A outra atende enquanto isso, mas parte dos pedidos pode falhar.
+- **O teste cobre saídas ordenadas.** Um nó que morre sem aviso ainda recebe pedidos até o Kubernetes notar, em cerca de 40 s, e as réplicas dele só são recriadas depois de 5 minutos. A outra atende enquanto isso, mas parte dos pedidos pode falhar. Se for o nó do primário do Postgres, a troca só começa depois desse aviso, que a documentação do CloudNativePG estima em 40 a 55 s, e soma os 15 s de espera: cerca de um minuto sem aceitar eventos. Esse caso não foi testado.
 - O Traefik, a observabilidade e o armazenamento do backup continuam com uma réplica.
 - Os três nós são contêineres na mesma máquina: isso prova a troca entre nós, não a queda da máquina.
 - **Um cluster criado antes da etapa 3 precisa ser recriado** (`pnpm k8s:down` e `pnpm k8s:up`), o que apaga os dados dele. O Kubernetes não deixa mudar esses campos do StatefulSet do RabbitMQ, as filas antigas pertencem a um nome de nó que deixou de existir, e o Postgres novo nasceria vazio. O `pnpm k8s:up` confere isso e para antes de mudar qualquer coisa. O Argo CD não confere: num cluster antigo, a sincronização falha.
