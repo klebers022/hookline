@@ -1,6 +1,6 @@
 # ADR 0017: Alta disponibilidade, em etapas
 
-**Status:** aceita. As etapas 1 (aplicação) e 2 (RabbitMQ) estão feitas; o Postgres vem na etapa 3.
+**Status:** aceita. As três etapas estão feitas: aplicação, RabbitMQ e Postgres.
 
 ## Contexto
 
@@ -37,11 +37,27 @@ A [ADR 0012](0012-kubernetes-com-k3s.md) aceitou, na v1, um pod de cada peça, c
 
 Num ensaio com três contêineres e a mesma configuração, a fila voltou a aceitar mensagens 70 ms depois da morte do líder, e nenhuma das 201 mensagens se perdeu. O `pnpm k8s:ha-test` apaga o líder da fila, drena um nó com o RabbitMQ dele e exige que uma entrega saia com esse nó fora.
 
+**Etapa 3: Postgres com um primário e duas réplicas.**
+
+- **Quem cuida é um operador, o CloudNativePG.** O RabbitMQ elege um líder sozinho; o Postgres não. Alguém de fora precisa notar a queda, garantir que o primário antigo parou, escolher a réplica e refazer o antigo como réplica. Errar um desses passos deixa dois primários ou perde dados, e escrever isso à mão seria pior do que esconder o mecanismo. Isso revê a escolha da ADR 0012.
+- **Um commit só é confirmado depois de gravado em duas instâncias** (`ANY 1`, `dataDurability: required`). Um evento aceito com `202` sobrevive à perda do primário. Como qualquer das duas réplicas serve, perder uma não para as escritas.
+- **Na dúvida, ninguém é promovido** (`failoverQuorum`). O operador só promove quando tem certeza de que uma réplica recebeu tudo o que foi confirmado. Entre ficar fora do ar e perder um evento aceito, o Hookline fica fora do ar.
+- **Uma instância por nó, cada uma com o seu volume.** O endereço é o Service `postgres-rw`, que segue o primário. Nada lê das réplicas, então os Services de leitura ficam desligados.
+- **O operador tem duas cópias, em nós diferentes.** É ele quem promove: com uma só, perder o nó que tem o operador e o primário deixaria o banco parado até o Kubernetes recriar o operador, minutos depois.
+- **O `pnpm k8s:up` instala o operador, com a versão fixa, e não o Argo CD.** Ele cria recursos do cluster inteiro, que o projeto `hookline` do Argo CD proíbe de propósito (ADR 0013).
+- **O backup diário continua** (ADR 0014). Réplica não é backup: um `DELETE` errado chega às três na hora.
+- **O compose e os testes de integração seguem com um Postgres simples.** O código não mudou, só o endereço.
+
+O `pnpm k8s:ha-test` drena um nó com uma réplica, sem aceitar nenhum erro. Depois tira o primário duas vezes, em ordem e com SIGKILL: mede quanto tempo a API fica sem aceitar eventos, reprova acima de 60 s e confere que cada evento aceito foi entregue. O teste de caos também mata o primário.
+
 ## Alternativas consideradas
 
 - **Só aumentar as réplicas, sem espalhar:** as duas podem cair no mesmo nó, e perdê-lo derruba o processo inteiro.
 - **`podAntiAffinity` obrigatória na aplicação:** também separa, mas deixa um pod sem lugar quando sobra um nó só.
 - **RabbitMQ Cluster Operator:** a forma que o RabbitMQ recomenda no Kubernetes. Para um cluster fixo de três nós, soma um controlador e CRDs, e esconde o mecanismo que este projeto quer mostrar.
+- **Patroni, sem operador:** faz a mesma eleição, mas pede uma imagem própria e a configuração de cada peça à mão.
+- **Réplicas no StatefulSet, com promoção à mão:** guarda uma cópia, mas a troca espera por uma pessoa.
+- **Replicação assíncrona:** cada commit é mais rápido, mas os últimos eventos aceitos podem se perder na troca, o que quebra a promessa principal.
 - **HorizontalPodAutoscaler:** resolve carga, não disponibilidade, e a carga da demonstração não pede.
 - **Limite de envio exato, no Redis:** continua não valendo mais um serviço (ADR 0008).
 
@@ -49,9 +65,12 @@ Num ensaio com três contêineres e a mesma configuração, a fila voltou a acei
 
 - Perder um pod da aplicação, ou drenar o nó dele, não gera erro para o cliente.
 - Perder um nó do RabbitMQ não para as entregas. Perder dois para as filas até um voltar; a API continua aceitando, e os eventos esperam na outbox.
-- **Ainda para tudo:** o Postgres, com um pod e o volume preso ao nó. Isso muda na etapa 3.
+- Perder uma réplica do Postgres não gera erro. **Perder o primário gera, por alguns segundos:** a API recusa eventos até a réplica assumir, e o cliente reenvia. Depois de uma morte sem aviso, a réplica ainda espera 15 s antes de assumir, para ter certeza de que o primário antigo não está vivo.
+- **Perder duas instâncias do Postgres para as escritas,** mesmo com uma no ar. Perder o primário de novo logo depois de uma troca, antes de as réplicas o alcançarem, também: o operador espera em vez de arriscar.
+- Cada commit espera por uma segunda gravação em disco, em outro nó.
 - **O teste cobre saídas ordenadas.** Um nó que morre sem aviso ainda recebe pedidos até o Kubernetes notar, em cerca de 40 s, e as réplicas dele só são recriadas depois de 5 minutos. A outra atende enquanto isso, mas parte dos pedidos pode falhar.
 - O Traefik, a observabilidade e o armazenamento do backup continuam com uma réplica.
 - Os três nós são contêineres na mesma máquina: isso prova a troca entre nós, não a queda da máquina.
-- **Um cluster criado antes da etapa 2 precisa ser recriado** (`pnpm k8s:down` e `pnpm k8s:up`), o que apaga os dados dele. O Kubernetes não deixa mudar esses campos do StatefulSet, e as filas antigas pertencem a um nome de nó que deixou de existir. O `pnpm k8s:up` confere isso e para antes de mudar qualquer coisa. O Argo CD não confere: num cluster antigo, a sincronização falha.
-- Três nós do RabbitMQ gastam cerca de 400 MB parados, contra 130 MB de um.
+- **Um cluster criado antes da etapa 3 precisa ser recriado** (`pnpm k8s:down` e `pnpm k8s:up`), o que apaga os dados dele. O Kubernetes não deixa mudar esses campos do StatefulSet do RabbitMQ, as filas antigas pertencem a um nome de nó que deixou de existir, e o Postgres novo nasceria vazio. O `pnpm k8s:up` confere isso e para antes de mudar qualquer coisa. O Argo CD não confere: num cluster antigo, a sincronização falha.
+- Três nós do RabbitMQ gastam cerca de 400 MB parados, contra 130 MB de um. O Postgres passa de um pod para três, cada um com limite de 512 MB, mais os dois do operador.
+- **O operador é mais uma peça para atualizar,** e cada versão dele vale por menos de um ano. A 1.31 atende o Kubernetes 1.35 e o Postgres 17 daqui.

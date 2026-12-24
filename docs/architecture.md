@@ -108,7 +108,7 @@ flowchart TB
         traefik[Traefik] --> web
         subgraph ns["namespace hookline: Pod Security restricted, NetworkPolicies"]
             web["web ×2"] --> api["api ×2"]
-            api --> pg[("postgres-0<br/>StatefulSet + PVC")]
+            api --> pg[("postgres ×3<br/>CloudNativePG + PVC")]
             deliver["deliver ×2"] --> mq[("rabbitmq ×3<br/>StatefulSet + PVC")]
             deliver --> pg
             backup[[CronJob backup]] --> pg
@@ -125,11 +125,11 @@ flowchart TB
 
 - **Contêineres** (ADR 0009): TypeScript compilado, Node sem root e sem npm na imagem final. As imagens são `amd64` e `arm64`, varridas pelo Trivy e publicadas no GHCR com a tag do commit.
 - **Kubernetes** (ADR 0012): Kustomize com uma base e os overlays `local`, `ci` e `chaos`.
-  - Postgres e RabbitMQ em StatefulSets próprios.
+  - RabbitMQ num StatefulSet próprio, e Postgres pelo operador CloudNativePG (ADR 0017).
   - Sondas de partida, prontidão e vida, e limites de memória, em todos os pods.
   - Padrão `restricted`: sem root, sistema de arquivos só de leitura, sem capabilities.
-  - NetworkPolicies negam a entrada por padrão: só os processos do Hookline alcançam o Postgres, e só o carteiro alcança o RabbitMQ, além dos próprios nós dele entre si.
-  - API, carteiro e painel com duas réplicas em nós diferentes, e o RabbitMQ com três, cada fila copiada em todos (ADR 0017). O Postgres ainda tem uma.
+  - NetworkPolicies negam a entrada por padrão: só os processos do Hookline alcançam o Postgres, e só o carteiro alcança o RabbitMQ, além das cópias de cada um entre si e do operador do Postgres.
+  - API, carteiro e painel com duas réplicas em nós diferentes, e o RabbitMQ com três, cada fila copiada em todos (ADR 0017). O Postgres tem um primário e duas réplicas: cada commit fica em duas instâncias, e uma réplica assume se o primário cair.
 - **GitOps** (ADR 0013): o Argo CD aplica o que está na `main`, com as imagens fixadas por SHA. Voltar uma versão é um `git revert`.
 - **Backup** (ADR 0014): `pg_dump` diário para um armazenamento S3, com a restauração testada no CI.
 - **Sem produção pública** (ADR 0015): tudo isso roda no k3d, o mesmo k3s da VPS que não saiu.
@@ -143,12 +143,14 @@ Detalhes na ADR 0010.
   - O contexto W3C atravessa a outbox numa coluna própria e segue nos headers da mensagem.
   - Cada nova tentativa abre um trace curto, ligado ao anterior por um _span link_.
 - **Logs:** JSON do Pino, com `trace_id`, coletados pelo Alloy e guardados no Loki. No Grafana, uma linha de log leva ao trace dela.
-- **Alertas:** cinco regras com testes no `promtool`, cada uma com o seu [runbook](runbooks/README.md):
+- **Alertas:** sete regras com testes no `promtool`, cada uma com o seu [runbook](runbooks/README.md):
   - outbox parada;
   - entregas na DLQ;
   - SLO da 1ª tentativa;
   - taxa de falhas;
-  - processo fora do ar.
+  - processo fora do ar;
+  - nó do RabbitMQ fora do ar;
+  - réplica do Postgres faltando.
 
 ## O que sustenta essas afirmações
 
@@ -158,5 +160,6 @@ Detalhes na ADR 0010.
 | A entrega começa em até 5 s                       | [capacidade](capacity.md): 100% das primeiras tentativas dentro do SLO a 200 e a 300 eventos/s, por 10 minutos                                                      |
 | As regras de entrega funcionam                    | testes de integração com Postgres e RabbitMQ reais (Testcontainers): duplicatas, queda do relay, carteiro morto antes do `ack`, SSRF, disjuntor, rotação de segredo |
 | Perder um pod ou drenar um nó não gera erro       | `pnpm k8s:ha-test`, em cada PR: nenhum pedido falha enquanto cada processo da aplicação perde um pod e um nó é drenado                                              |
+| Perder o primário do Postgres não perde nada      | `pnpm k8s:ha-test`, em cada PR: uma réplica assume em até 60 s, e cada evento aceito é entregue                                                                     |
 | O backup restaura                                 | `pnpm k8s:restore-test` no CI, e um ensaio que apagou os eventos e os restaurou                                                                                     |
 | Um evento com falha se diagnostica pelo navegador | teste Playwright no CI: falha, diagnóstico e reenvio pelo painel                                                                                                    |

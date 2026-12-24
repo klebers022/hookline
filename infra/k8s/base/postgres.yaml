@@ -1,109 +1,50 @@
-# The book of records. One pod with its own volume: a StatefulSet keeps the
-# name postgres-0 and the same volume across restarts. The headless Service
-# points the name "postgres" straight at the pod.
-apiVersion: v1
-kind: Service
+# The book of records, in three copies (ADR 17). The CloudNativePG operator
+# (infra/k8s/cnpg, installed by pnpm k8s:up) turns this into three pods,
+# each on its own node with its own volume: a primary, which takes every
+# read and write, and two replicas that follow it. When the primary is lost
+# the operator promotes a replica, and the postgres-rw Service, the address
+# everyone uses, moves to it.
+#
+# The replicas are not a backup: a wrong DELETE reaches them at once. The
+# nightly pg_dump (backup.yaml) stays.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
 metadata:
   name: postgres
 spec:
-  clusterIP: None
-  selector:
-    app.kubernetes.io/name: postgres
-  ports:
-    - name: postgres
-      port: 5432
----
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: postgres
-spec:
-  serviceName: postgres
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: postgres
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: postgres
-    spec:
-      automountServiceAccountToken: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 70
-        runAsGroup: 70
-        seccompProfile: { type: RuntimeDefault }
-      containers:
-        - name: postgres
-          image: postgres:17-alpine
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: { drop: [ALL] }
-          env:
-            - name: POSTGRES_USER
-              value: hookline
-            - name: POSTGRES_DB
-              value: hookline
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef: { name: hookline-secrets, key: POSTGRES_PASSWORD }
-            # A folder inside the volume, not its root.
-            - name: PGDATA
-              value: /var/lib/postgresql/data/pgdata
-          ports:
-            - name: postgres
-              containerPort: 5432
-          # After a crash Postgres replays its write-ahead log before taking
-          # connections, and a busy node can take minutes. The liveness probe
-          # only starts once this one passes, so recovery is never cut short.
-          startupProbe:
-            exec:
-              command: [pg_isready, -U, hookline, -d, hookline]
-            periodSeconds: 5
-            timeoutSeconds: 5
-            failureThreshold: 60
-          readinessProbe:
-            exec:
-              command: [pg_isready, -U, hookline, -d, hookline]
-            periodSeconds: 5
-            timeoutSeconds: 5
-          # pg_isready exits 1 when the server answers but refuses
-          # connections (recovering, shutting down) and 2 when it does not
-          # answer at all. Only a server that stopped answering is restarted:
-          # treating 1 as dead killed Postgres in the middle of its recovery
-          # in the chaos test, and it was out for 84 s instead of 15.
-          livenessProbe:
-            exec:
-              command:
-                - sh
-                - -c
-                - pg_isready -U hookline -d hookline -t 4; [ $? -le 1 ]
-            periodSeconds: 10
-            timeoutSeconds: 5
-            failureThreshold: 6
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
-          volumeMounts:
-            - name: run
-              mountPath: /var/run/postgresql
-            - name: tmp
-              mountPath: /tmp
-            - name: data
-              mountPath: /var/lib/postgresql/data
-      # The root filesystem is read-only; these are the places it writes.
-      volumes:
-        - name: run
-          emptyDir: {}
-        - name: tmp
-          emptyDir: {}
-  volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        accessModes: [ReadWriteOnce]
-        resources:
-          requests:
-            storage: 2Gi
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.12-202612210809-minimal-trixie
+  bootstrap:
+    initdb:
+      database: hookline
+      owner: hookline
+      # The same password as POSTGRES_PASSWORD in hookline-secrets.
+      secret:
+        name: hookline-postgres
+  postgresql:
+    # A commit is confirmed once a second instance has it on disk, so an
+    # accepted event survives the loss of the primary. Either replica will
+    # do, so losing one does not stop the writes; losing both does.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      # Promote only when a replica is certain to have every confirmed
+      # commit. In doubt, the database stays down instead of losing one.
+      failoverQuorum: true
+    parameters:
+      # The primary keeps the log a missing replica still needs, but not
+      # until the disk is full. One further behind has to be made again.
+      max_slot_wal_keep_size: 1GB
+  affinity:
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  managed:
+    services:
+      # Nothing reads from the replicas.
+      disabledDefaultServices: [ro, r]
+  storage:
+    size: 4Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }

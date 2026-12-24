@@ -108,3 +108,18 @@ groups:
           description: >-
             Prometheus has not been able to scrape {{ $labels.instance }} for
             two minutes. One of three nodes can be lost, not two.
+
+      # In the cluster, losing one Postgres instance shows nowhere else: the
+      # primary goes on with the other replica. Losing that one too stops
+      # every write.
+      - alert: HooklinePostgresReplicaMissing
+        expr: max(cnpg_pg_replication_streaming_replicas) < 2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/postgres-down.md
+          summary: Postgres has {{ $value }} of 2 replicas
+          description: >-
+            The primary has had fewer than two replicas following it for two
+            minutes. With none, no event is accepted.

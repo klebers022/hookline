@@ -70,16 +70,20 @@ jobs:
         with:
           node-version-file: .nvmrc
       # Every manifest of every overlay against the Kubernetes schemas.
+      # Kinds that are not Kubernetes' own (Argo CD's and the Postgres
+      # operator's) come from the CRDs-catalog.
       - name: Validate the manifests
         run: |
+          catalog='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           for dir in infra/k8s/overlays/local infra/k8s/overlays/ci infra/k8s/overlays/chaos infra/observability; do
             kubectl kustomize "$dir" |
-              docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c -strict -summary -
+              docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c -strict -summary \
+                -schema-location default -schema-location "$catalog" -
           done
           # The Argo CD applications, against the schemas of its CRDs.
           docker run --rm -v ./infra/k8s/argocd:/manifests:ro ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c -strict -summary \
             -schema-location default \
-            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            -schema-location "$catalog" \
             /manifests/root.yaml /manifests/apps
           # The jobs the scripts apply on demand (restore test, restore).
           docker run --rm -v ./infra/k8s/jobs:/manifests:ro ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c -strict -summary /manifests
@@ -94,11 +98,12 @@ jobs:
       - run: node scripts/smoke.mjs --k8s
       # The smoke test's traffic shows up as metrics, traces and logs.
       - run: node scripts/k8s.mjs obs-check
-      # No request fails while each process loses a pod and a node is drained.
+      # No request fails while each process loses a pod and a node is drained,
+      # and a replica takes over when the Postgres primary is lost.
       - run: node scripts/ha.mjs
       # The chaos test, shortened: 1,000 events while the workers, RabbitMQ,
-      # an API pod and Postgres are killed, and the proof that every event
-      # was accepted once and every delivery ended.
+      # an API pod and the Postgres primary are killed, and the proof that
+      # every event was accepted once and every delivery ended.
       - run: node scripts/k8s.mjs up chaos
       - run: node scripts/chaos.mjs --events 1000 --rate 20
       # The backup of what the chaos test left: a copy restored into a
@@ -106,7 +111,8 @@ jobs:
       - run: node scripts/k8s.mjs restore-test
       - if: failure()
         run: |
-          for ns in hookline observability; do
+          kubectl --namespace hookline get clusters.postgresql.cnpg.io,failoverquorums.postgresql.cnpg.io,pvc --output yaml || true
+          for ns in hookline cnpg-system observability; do
             kubectl --namespace "$ns" get all
             kubectl --namespace "$ns" get events --sort-by=.lastTimestamp
             for pod in $(kubectl --namespace "$ns" get pods --output name); do

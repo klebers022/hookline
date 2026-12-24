@@ -119,9 +119,9 @@ spec:
                 - -c
                 - |
                   set -e
-                  until pg_isready --host postgres --timeout 2; do sleep 1; done
+                  until pg_isready --host postgres-rw --timeout 2; do sleep 1; done
                   file="/backup/hookline-$(date -u +%Y%m%dT%H%M%SZ).dump"
-                  pg_dump --host postgres --username hookline --dbname hookline \
+                  pg_dump --host postgres-rw --username hookline --dbname hookline \
                     --format custom --file "$file"
                   echo "Dumped $(basename "$file"), $(du -h "$file" | cut -f1)"
               env:

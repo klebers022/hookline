@@ -213,7 +213,7 @@ function postgresReachableAs(name) {
           command: [
             'sh',
             '-c',
-            'for i in $(seq 15); do pg_isready --host postgres --timeout 2 && exit 0; sleep 1; done; exit 1',
+            'for i in $(seq 15); do pg_isready --host postgres-rw --timeout 2 && exit 0; sleep 1; done; exit 1',
           ],
           securityContext: {
             allowPrivilegeEscalation: false,

@@ -1,0 +1,35 @@
+# CloudNativePG, the operator that runs Postgres (ADR 17): the official
+# manifest, pinned to a release, with one local change below. pnpm k8s:up
+# installs it, not Argo CD: it creates cluster-wide objects, which the
+# hookline project may not. Applied server-side, because its CRDs are too
+# big for the annotation a client-side apply keeps.
+#
+# CI checks the Cluster in base/postgres.yaml against the CRDs-catalog
+# schemas: when moving to a new minor version, read its upgrade notes first.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml
+patches:
+  # The operator is who promotes a replica. With one copy, losing the node
+  # that has both it and the primary would leave no one to do it until
+  # Kubernetes moved it, five minutes later. One leads, the other waits.
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: cnpg-controller-manager
+        namespace: cnpg-system
+      spec:
+        replicas: 2
+        template:
+          spec:
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: DoNotSchedule
+                nodeTaintsPolicy: Honor
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: cloudnative-pg
+                matchLabelKeys: [pod-template-hash]

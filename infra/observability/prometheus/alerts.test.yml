@@ -171,3 +171,24 @@ tests:
               runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/rabbitmq-down.md
               summary: The RabbitMQ node rabbitmq-1 is down
               description: Prometheus has not been able to scrape rabbitmq-1 for two minutes. One of three nodes can be lost, not two.
+
+  - name: a Postgres replica away for longer than a restart
+    interval: 1m
+    input_series:
+      - series: cnpg_pg_replication_streaming_replicas{job="postgres",instance="postgres-1"}
+        values: 2 1 1 1 1
+      - series: cnpg_pg_replication_streaming_replicas{job="postgres",instance="postgres-2"}
+        values: 0 0 0 0 0
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HooklinePostgresReplicaMissing
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: HooklinePostgresReplicaMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/postgres-down.md
+              summary: Postgres has 1 of 2 replicas
+              description: The primary has had fewer than two replicas following it for two minutes. With none, no event is accepted.

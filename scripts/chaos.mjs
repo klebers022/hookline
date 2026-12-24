@@ -1,8 +1,9 @@
 // The chaos test: publishes EVENTS events into the cluster while it kills,
 // one after the other, the delivery workers, then one of them, the RabbitMQ
-// node that leads the ready queue, an API pod and Postgres, with one destination failing at random, one away for a
-// while and one that never answers. Then it proves that every event was
-// accepted exactly once and that every delivery ended, delivered or dead.
+// node that leads the ready queue, an API pod and the Postgres primary, with
+// one destination failing at random, one away for a while and one that never
+// answers. Then it proves that every event was accepted exactly once and
+// that every delivery ended, delivered or dead.
 //
 //   pnpm k8s:images && pnpm k8s:up chaos
 //   pnpm chaos [--events 10000] [--rate 50]
@@ -16,6 +17,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { primaryPod, psql } from './postgres.mjs';
 
 const { values: options } = parseArgs({
   options: {
@@ -85,8 +87,8 @@ const FAULTS = [
   },
   {
     at: at(0.7),
-    what: 'Killed Postgres (SIGKILL)',
-    run: () => kubectl('delete', 'pod', 'postgres-0', ...FORCE),
+    what: 'Killed the Postgres primary (SIGKILL)',
+    run: () => kubectl('delete', 'pod', primaryPod(), ...FORCE),
   },
 ];
 const FORCE = ['--force', '--grace-period=0', '--wait=false'];
@@ -127,24 +129,7 @@ function killPods(name) {
 }
 
 function sql(query) {
-  return exec('kubectl', [
-    '--namespace',
-    'hookline',
-    'exec',
-    'postgres-0',
-    '--',
-    'psql',
-    '--username',
-    'hookline',
-    '--dbname',
-    'hookline',
-    '--tuples-only',
-    '--no-align',
-    '--field-separator',
-    ',',
-    '--command',
-    query,
-  ])
+  return psql(query, ',')
     .trim()
     .split('\n')
     .filter(Boolean)
@@ -307,7 +292,7 @@ async function waitForDeliveries(projectId, start) {
         SELECT count(*) FROM deliveries d JOIN events e ON e.id = d.event_id
         WHERE e.project_id = '${projectId}' AND d.status NOT IN ('succeeded', 'dead')`);
     } catch {
-      // Postgres is restarting.
+      // Postgres is changing its primary.
     }
     if (left === '0') {
       return;
