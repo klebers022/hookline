@@ -8,4 +8,6 @@
 .claude
 .env
 .env.*
-docs
+# The agent image carries the runbooks.
+docs/*
+!docs/runbooks

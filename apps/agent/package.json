@@ -1,0 +1,30 @@
+{
+  "name": "@hookline/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist",
+    "!dist/**/*.d.ts"
+  ],
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@hookline/shared": "workspace:*",
+    "nodemailer": "^11.1.0",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/nodemailer": "^8.0.2",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "dev": "tsx watch --conditions=@hookline/source --env-file-if-exists=../../.env src/main.ts"
+  }
+}
