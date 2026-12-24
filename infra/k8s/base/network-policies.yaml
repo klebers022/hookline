@@ -89,6 +89,14 @@ spec:
                 values: [deliver]
       ports:
         - port: 5672
+    # The nodes find each other (4369) and copy the queues (25672).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - port: 4369
+        - port: 25672
 ---
 # Prometheus, in the observability namespace, reads the metrics ports.
 apiVersion: networking.k8s.io/v1

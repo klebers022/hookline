@@ -32,7 +32,7 @@ Na analogia dos Correios: o balcão continua recebendo cartas, mas a triagem par
 4. **O RabbitMQ está recusando publicações?** As filas quorum usam `x-overflow: reject-publish`. Num disco cheio ou com um alarme de memória, o RabbitMQ bloqueia quem publica:
 
    ```sh
-   kubectl -n hookline exec rabbitmq-0 -- rabbitmq-diagnostics alarms
+   kubectl -n hookline exec sts/rabbitmq -c rabbitmq -- rabbitmq-diagnostics alarms
    ```
 
 ## Ação

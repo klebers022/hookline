@@ -20,6 +20,10 @@ resources:
 # Settings shared by every Hookline process. The name gets a hash of the
 # content, so changing a value rolls the pods that read it.
 configMapGenerator:
+  - name: rabbitmq-config
+    files:
+      - rabbitmq/30-cluster.conf
+      - rabbitmq/enabled_plugins
   - name: hookline-config
     literals:
       - RETRY_DELAYS=1m,5m,30m,2h,6h

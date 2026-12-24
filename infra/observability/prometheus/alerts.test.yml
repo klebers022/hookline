@@ -148,3 +148,26 @@ tests:
               runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/process-down.md
               summary: deliver:9464 is down
               description: Prometheus has not been able to scrape deliver:9464 for a minute.
+
+  - name: a RabbitMQ node away for longer than a restart
+    interval: 1m
+    input_series:
+      - series: up{job="rabbitmq",instance="rabbitmq-0"}
+        values: 1 1 1 1 1
+      - series: up{job="rabbitmq",instance="rabbitmq-1"}
+        values: 1 0 0 0 0
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HooklineRabbitMQNodeDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: HooklineRabbitMQNodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: rabbitmq
+              instance: rabbitmq-1
+            exp_annotations:
+              runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/rabbitmq-down.md
+              summary: The RabbitMQ node rabbitmq-1 is down
+              description: Prometheus has not been able to scrape rabbitmq-1 for two minutes. One of three nodes can be lost, not two.

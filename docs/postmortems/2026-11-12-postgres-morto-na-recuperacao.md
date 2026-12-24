@@ -85,7 +85,7 @@ No #46, em `infra/k8s/base/postgres.yaml`:
 | Sondas do Postgres: `startupProbe` e sonda de vida tolerante à recuperação                                                           | feito (#46)                                                                                                                                                  |
 | Runbook de Postgres fora do ar                                                                                                       | feito ([postgres-down.md](../runbooks/postgres-down.md))                                                                                                     |
 | Revisar as sondas dos outros pods com a mesma pergunta: "a sonda de vida falha quando o processo está só ocupado ou se recuperando?" | feito: o RabbitMQ já tinha `startupProbe` e usa `check_running` na sonda de vida; a API e os workers usam `/healthz`, que não depende do banco nem do broker |
-| Alerta próprio para Postgres e RabbitMQ fora do ar                                                                                   | a fazer                                                                                                                                                      |
+| Alerta próprio para Postgres e RabbitMQ fora do ar                                                                                   | RabbitMQ: feito (`HooklineRabbitMQNodeDown`); Postgres: a fazer                                                                                              |
 
 ## Lição
 

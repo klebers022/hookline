@@ -94,3 +94,17 @@ groups:
           runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/process-down.md
           summary: '{{ $labels.instance }} is down'
           description: Prometheus has not been able to scrape {{ $labels.instance }} for a minute.
+
+      # In the cluster, the other two RabbitMQ nodes keep every queue going,
+      # so losing one shows nowhere else. Losing a second stops deliveries.
+      - alert: HooklineRabbitMQNodeDown
+        expr: up{job="rabbitmq"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: https://github.com/klebers022/hookline/blob/main/docs/runbooks/rabbitmq-down.md
+          summary: The RabbitMQ node {{ $labels.instance }} is down
+          description: >-
+            Prometheus has not been able to scrape {{ $labels.instance }} for
+            two minutes. One of three nodes can be lost, not two.
