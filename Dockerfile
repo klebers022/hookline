@@ -20,7 +20,8 @@ RUN pnpm build
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm --filter @hookline/api deploy --prod /out/api \
     && pnpm --filter @hookline/worker deploy --prod /out/worker \
-    && pnpm --filter @hookline/test-receiver deploy --prod /out/test-receiver
+    && pnpm --filter @hookline/test-receiver deploy --prod /out/test-receiver \
+    && pnpm --filter @hookline/agent deploy --prod /out/agent
 
 # Node without the package managers it ships with, which the apps never use
 # and which only add files for a scanner to flag.
@@ -53,6 +54,18 @@ FROM runtime AS test-receiver
 COPY --from=build /out/test-receiver ./
 ENV HOST=0.0.0.0 PORT=4000
 EXPOSE 4000
+CMD ["node", "--enable-source-maps", "dist/main.js"]
+
+# The on-call agent. STATE_DIR holds the alerts still to be emailed and the
+# day's count of investigations: mount a volume there to keep them.
+FROM runtime AS agent
+USER root
+RUN mkdir /state && chown node:node /state
+USER node
+COPY --from=build /out/agent ./
+COPY --from=build /repo/docs/runbooks ./runbooks
+ENV HOST=0.0.0.0 PORT=4100 RUNBOOKS_DIR=/app/runbooks STATE_DIR=/state
+EXPOSE 4100
 CMD ["node", "--enable-source-maps", "dist/main.js"]
 
 # The dashboard: static files that are the same on every architecture, served
