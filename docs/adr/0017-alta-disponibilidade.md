@@ -46,7 +46,7 @@ Num ensaio com três contêineres e a mesma configuração, a fila voltou a acei
 - **O operador tem duas cópias, em nós diferentes.** É ele quem promove: com uma só, perder o nó que tem o operador e o primário deixaria o banco parado até o Kubernetes recriar o operador, minutos depois.
 - **O `pnpm k8s:up` instala o operador, com a versão fixa, e não o Argo CD.** Ele cria recursos do cluster inteiro, que o projeto `hookline` do Argo CD proíbe de propósito (ADR 0013).
 - **O backup diário continua** (ADR 0014). Réplica não é backup: um `DELETE` errado chega às três na hora.
-- **O compose e os testes de integração seguem com um Postgres simples.** O código não mudou, só o endereço.
+- **O compose e os testes de integração seguem com um Postgres simples.** No código, além do endereço, só mudou o tempo limite para conectar.
 
 O `pnpm k8s:ha-test` drena um nó com uma réplica, sem aceitar nenhum erro. Depois tira o primário duas vezes, em ordem e à força: mede quanto tempo a API fica sem aceitar eventos, reprova acima de 60 s e confere que cada evento aceito foi entregue. O teste de caos também mata o primário.
 
@@ -58,6 +58,8 @@ Medido no CI em 24 de dezembro de 2026, a 20 eventos por segundo:
 | À força (`--force --grace-period=0`) | 6,5 s               | 381     | 35       |
 
 Os 1.680 eventos aceitos no teste inteiro foram entregues. **Os dois tempos quase iguais pedem cuidado:** o segundo ficou abaixo dos 15 s que a réplica espera quando o primário some sem avisar. O mais provável é que, mesmo apagado à força, o Postgres ainda tenha conseguido encerrar e liberar o lugar. Esses números valem para a perda do pod, não para a de um nó inteiro.
+
+**Em 2 das 10 primeiras trocas no CI, a parada passou de 70 s** (72,5 s em ordem e 75,2 s à força), e o teste reprovou. No caso investigado, a réplica assumiu nos mesmos poucos segundos; quem demorou foi a API. O pool de conexões não tinha tempo limite, e uma tentativa que saía para o endereço antigo bem na hora da troca ficava sem resposta por mais de um minuto. Com as vagas do pool presas assim, nenhum evento entrava. É a explicação que combina com os logs, e um teste reproduz a espera. Agora uma conexão que não responde em 5 s é abandonada, e a tentativa seguinte já encontra o primário novo.
 
 ## Alternativas consideradas
 
